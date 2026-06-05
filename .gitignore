@@ -9,3 +9,6 @@
 
 # OS / editor
 .DS_Store
+# Meta repository ignores
+*.log
+node_modules/
