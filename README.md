@@ -30,20 +30,19 @@ socket must stay up — they share one SQLite file (WAL mode).
 
 ## Quick start
 
-See [`docs/setup.md`](docs/setup.md). Short version:
+A self-documenting `Makefile` drives the project — run `make` to list targets:
 
 ```bash
-# 1. build
-cd server && cargo build --release
-
-# 2. run the daemon (keep it running)
-./target/release/slacker-daemon
-
-# 3. load the extension: chrome://extensions → Developer mode → Load unpacked → extension/
-
-# 4. register the MCP server with your agent
-claude mcp add slacker -- /absolute/path/server/target/release/slacker-mcp
+make release        # build the server (optimized)
+make serve          # run the daemon (keep it running)
+make smoke          # end-to-end ingest + alert + MCP test
+make mcp-register   # claude mcp add slacker -- .../slacker-mcp
+make db-stats       # row counts in the SQLite DB
 ```
+
+Then load the extension: `chrome://extensions` → Developer mode → Load unpacked → `extension/`.
+
+Full walkthrough in [`docs/setup.md`](docs/setup.md).
 
 Open `app.slack.com`, browse channels/threads, and the daemon fills the DB. Add alert rules in the
 extension popup. Ask your agent to call `list_channels`, `get_channel_history`, `get_thread`,

@@ -1,0 +1,109 @@
+# Slacker — project task runner.
+# `make` or `make help` lists targets. Each `## ...` comment is the docstring shown by help.
+
+# ---- config (override on the CLI, e.g. `make run WS_ADDR=127.0.0.1:9000`) ----
+SERVER       := server
+EXT          := extension
+DB           ?= $(HOME)/.local/share/slacker/slacker.db
+WS_ADDR      ?= 127.0.0.1:8765
+RUST_LOG     ?= slacker=info
+MCP_BIN      := $(abspath $(SERVER)/target/release/slacker-mcp)
+DAEMON_REL   := $(SERVER)/target/release/slacker-daemon
+DAEMON_DBG   := $(SERVER)/target/debug/slacker-daemon
+VERSION      := $(shell grep -m1 '^version' $(SERVER)/Cargo.toml | cut -d'"' -f2)
+
+export RUST_LOG
+export SLACKER_DB    = $(DB)
+export SLACKER_WS_ADDR = $(WS_ADDR)
+
+.DEFAULT_GOAL := help
+
+# ---- help ----
+.PHONY: help
+help: ## Show this help
+	@echo "Slacker v$(VERSION) — targets:"
+	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
+		| sort \
+		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+	@echo ""
+	@echo "Config: DB=$(DB)  WS_ADDR=$(WS_ADDR)"
+
+# ---- build ----
+.PHONY: build
+build: ## Build the server (debug)
+	cd $(SERVER) && cargo build
+
+.PHONY: release
+release: ## Build the server (release, optimized)
+	cd $(SERVER) && cargo build --release
+
+# ---- run ----
+.PHONY: run
+run: build ## Run the daemon (debug) in the foreground
+	./$(DAEMON_DBG)
+
+.PHONY: serve
+serve: release ## Run the daemon (release) in the foreground
+	./$(DAEMON_REL)
+
+.PHONY: mcp
+mcp: build ## Run the stdio MCP server (for manual JSON-RPC testing)
+	./$(SERVER)/target/debug/slacker-mcp
+
+# ---- quality ----
+.PHONY: fmt
+fmt: ## Format Rust code
+	cd $(SERVER) && cargo fmt
+
+.PHONY: lint
+lint: ## Run clippy with warnings denied
+	cd $(SERVER) && cargo clippy --all-targets -- -D warnings
+
+.PHONY: check
+check: ## Type-check without producing binaries
+	cd $(SERVER) && cargo check
+
+# ---- tests ----
+.PHONY: test
+test: ## Run cargo unit/integration tests
+	cd $(SERVER) && cargo test
+
+.PHONY: smoke
+smoke: build ## End-to-end smoke test (daemon ingest + alert + MCP read) on a temp DB
+	@./scripts/smoke.sh
+
+# ---- database ----
+.PHONY: db-path
+db-path: ## Print the SQLite database path
+	@echo $(DB)
+
+.PHONY: db-stats
+db-stats: ## Show row counts in the database
+	@sqlite3 "$(DB)" "select 'channels',count(*) from channels; select 'messages',count(*) from messages; select 'reactions',count(*) from reactions; select 'alerts',count(*) from alerts;" 2>/dev/null || echo "no db yet at $(DB)"
+
+.PHONY: db-reset
+db-reset: ## Delete the database (and WAL/SHM sidecars)
+	rm -f "$(DB)" "$(DB)-wal" "$(DB)-shm" && echo "removed $(DB)"
+
+# ---- agent registration ----
+.PHONY: mcp-register
+mcp-register: release ## Register the MCP server with Claude Code (`claude mcp add`)
+	claude mcp add slacker -- $(MCP_BIN)
+	@echo "registered slacker -> $(MCP_BIN)"
+
+# ---- packaging ----
+.PHONY: package
+package: ## Zip the extension for distribution into dist/
+	@mkdir -p dist
+	cd $(EXT) && zip -r -q ../dist/slacker-extension-v$(VERSION).zip . -x '*.DS_Store'
+	@echo "wrote dist/slacker-extension-v$(VERSION).zip"
+
+# ---- housekeeping ----
+.PHONY: clean
+clean: ## Remove build artifacts and dist/
+	cd $(SERVER) && cargo clean
+	rm -rf dist
+
+.PHONY: version
+version: ## Print the project version
+	@echo $(VERSION)

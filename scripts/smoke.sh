@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# End-to-end smoke test: boot the daemon on a temp DB, push frames over WebSocket,
+# assert ingest + alert + MCP read paths. Requires node (built-in WebSocket) and sqlite3.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SERVER="$ROOT/server"
+DB="$(mktemp -t slacker-smoke.XXXXXX.db)"
+ADDR="127.0.0.1:8799"
+DAEMON="$SERVER/target/debug/slacker-daemon"
+MCP="$SERVER/target/debug/slacker-mcp"
+
+[ -x "$DAEMON" ] || { echo "build first: make build"; exit 1; }
+command -v node >/dev/null    || { echo "node required"; exit 1; }
+command -v sqlite3 >/dev/null || { echo "sqlite3 required"; exit 1; }
+
+rm -f "$DB" "$DB-wal" "$DB-shm" 2>/dev/null || true
+SLACKER_DB="$DB" SLACKER_WS_ADDR="$ADDR" "$DAEMON" >/tmp/slacker-smoke.log 2>&1 &
+DPID=$!
+trap 'kill $DPID 2>/dev/null || true; rm -f "$DB" "$DB-wal" "$DB-shm"' EXIT
+sleep 1
+
+node - "$ADDR" <<'JS'
+const addr = process.argv[2];
+const ws = new WebSocket(`ws://${addr}`);
+const send = (type, data) => ws.send(JSON.stringify({ type, data }));
+ws.onopen = async () => {
+  send('hello', { workspace: 'acme.slack.com', user: 'cody' });
+  send('set_rules', { rules: [{ kind: 'keyword', pattern: 'deploy', enabled: 1 }] });
+  await new Promise(r => setTimeout(r, 150));
+  send('message', { channel_id: 'C123', channel_name: 'general', ts: '1717600000.001', user: 'alice', text: 'hello world', reactions: [{ emoji: 'wave', count: 2 }] });
+  send('message', { channel_id: 'C123', channel_name: 'general', ts: '1717600001.002', user: 'bob', text: 'we should deploy now', reactions: [] });
+  send('thread', { channel_id: 'C123', channel_name: 'general', thread_ts: '1717600001.002', replies: [{ ts: '1717600002.003', user: 'carol', text: 'deploy approved', reactions: [] }] });
+};
+let alerts = 0;
+ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'alert') { alerts++; console.log('ALERT:', m.data.summary); } };
+setTimeout(() => { console.log('alerts:', alerts); ws.close(); process.exit(alerts >= 2 ? 0 : 1); }, 1200);
+JS
+
+sleep 0.3
+echo "--- db counts ---"
+sqlite3 "$DB" "select 'messages',count(*) from messages; select 'alerts',count(*) from alerts;"
+
+MSGS=$(sqlite3 "$DB" "select count(*) from messages;")
+ALERTS=$(sqlite3 "$DB" "select count(*) from alerts;")
+[ "$MSGS" -ge 3 ] || { echo "FAIL: expected >=3 messages, got $MSGS"; exit 1; }
+[ "$ALERTS" -ge 2 ] || { echo "FAIL: expected >=2 alerts, got $ALERTS"; exit 1; }
+
+echo "--- mcp read ---"
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_messages","arguments":{"query":"deploy"}}}' \
+  | SLACKER_DB="$DB" "$MCP" 2>/dev/null \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);const hits=JSON.parse(r.result.content[0].text);if(hits.length<2){console.error("FAIL: mcp search returned",hits.length);process.exit(1)}console.log("mcp search_messages(deploy):",hits.length,"hits")})'
+
+echo "PASS"
