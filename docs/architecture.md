@@ -1,0 +1,43 @@
+# Architecture
+
+## Data flow
+
+1. **Scrape** — `content/scraper.js` runs a `MutationObserver` on the Slack message list. New/changed
+   message rows are parsed (`thread-reader.js` helpers + `selectors.js`) into normalized objects.
+   The open thread pane is scraped separately into a `thread` frame.
+2. **Relay** — content scripts `chrome.runtime.sendMessage` to the **service worker**, which owns the
+   single WebSocket to the daemon, dedupes nothing (daemon upserts), and queues while disconnected.
+3. **Ingest** — `slacker-daemon` accepts the WS connection, deserializes frames
+   (`protocol.rs` → `Inbound`), and upserts channels/messages/reactions into SQLite (`db.rs`).
+4. **Alerts** — for each ingested message/thread-reply/reaction the daemon runs `alerts::evaluate`
+   against the active rules; matches are written to the `alerts` table and pushed back to the
+   extension as an `alert` frame → `chrome.notifications`.
+5. **Serve** — `slacker-mcp` is spawned by an agent's MCP client, opens the same SQLite file
+   read-side, and answers `tools/call` requests over stdio JSON-RPC.
+
+## Why two binaries
+
+A stdio MCP server is spawned by the agent client and exits when that session ends. The extension's
+WebSocket needs an always-on listener. One process can't be both, so:
+
+- **`slacker-daemon`** — long-lived, the only writer.
+- **`slacker-mcp`** — short-lived per session, read-only.
+
+They share `~/.local/share/slacker/slacker.db` (override with `SLACKER_DB`). SQLite **WAL** mode
+(`db::open`) allows the concurrent writer + reader without lock contention.
+
+## Lifecycle gotchas
+
+- **MV3 service-worker termination.** The SW is killed after ~30s idle. We mitigate with
+  `chrome.alarms` (~25s) that wakes it and reconnects/pings, plus exponential-backoff reconnect and
+  an outbound queue. A dropped socket is normal and self-heals.
+- **Single connection.** The SW is the only WS owner even with multiple Slack tabs; content scripts
+  only message the SW. Avoids N sockets per N tabs.
+- **Timestamps.** Slack message `ts` (e.g. `1717600001.002`) is the stable per-message key and the
+  thread root id. `UNIQUE(channel_id, ts)` dedupes re-scrapes; upserts refresh text/reactions.
+
+## Components & contracts
+
+- Wire contract: `extension/src/shared/protocol.js` ⇆ `server/src/protocol.rs` ⇆ `docs/ws-protocol.md`.
+  Keep all three in sync when adding a frame type.
+- DOM contract: `extension/src/content/selectors.js` is the only place Slack's DOM shape is encoded.

@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+  <head>
+    <meta charset="utf-8" />
+    <link rel="stylesheet" href="popup.css" />
+  </head>
+  <body>
+    <header>
+      <h1>Slacker</h1>
+      <span id="status" class="status disconnected">disconnected</span>
+    </header>
+
+    <section>
+      <div class="muted" id="queued">queued: 0</div>
+    </section>
+
+    <section>
+      <h2>Alert rules</h2>
+      <form id="rule-form">
+        <select id="rule-kind">
+          <option value="keyword">keyword</option>
+          <option value="regex">regex</option>
+          <option value="mention">mention / DM</option>
+          <option value="channel">channel activity</option>
+          <option value="reaction">reaction / thread reply</option>
+        </select>
+        <input id="rule-pattern" type="text" placeholder="pattern / channel / @user" />
+        <button type="submit">add</button>
+      </form>
+      <ul id="rule-list"></ul>
+    </section>
+
+    <script src="popup.js"></script>
+  </body>
+</html>

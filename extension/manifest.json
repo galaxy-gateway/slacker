@@ -1,0 +1,35 @@
+{
+  "manifest_version": 3,
+  "name": "Slacker",
+  "version": "0.1.0",
+  "description": "Scrape Slack web channel history, threads, and reactions; watch for alerts; stream to a local Rust MCP server over WebSocket.",
+  "permissions": ["storage", "notifications", "alarms"],
+  "host_permissions": [
+    "https://app.slack.com/*",
+    "https://*.slack.com/*"
+  ],
+  "background": {
+    "service_worker": "src/background/service-worker.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://app.slack.com/*", "https://*.slack.com/*"],
+      "js": [
+        "src/shared/protocol.js",
+        "src/content/selectors.js",
+        "src/content/thread-reader.js",
+        "src/content/scraper.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "Slacker"
+  },
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

@@ -1,0 +1,53 @@
+# Troubleshooting & common issues
+
+## Nothing is being captured / DB stays empty
+
+1. **Daemon running?** `./target/release/slacker-daemon` should log `listening ws://127.0.0.1:8765`.
+2. **Popup shows "connected"?** If "disconnected", the SW can't reach the daemon — check the port,
+   firewall, and that `WS_URL` in `extension/src/shared/protocol.js` matches `SLACKER_WS_ADDR`.
+3. **On a Slack page?** Content scripts only run on `https://app.slack.com/*` / `https://*.slack.com/*`.
+4. **Service worker asleep?** Open `chrome://extensions` → Slacker → *service worker* → inspect.
+   The `chrome.alarms` keepalive should wake it within ~25s; reload the extension to force it.
+
+## Scraping broke after a Slack update (selectors)
+
+This is the expected failure mode of DOM scraping. Slack changed its markup.
+
+- **Fix in one place:** `extension/src/content/selectors.js`. Open Slack, DevTools → inspect a
+  message row, find the new `data-qa`/class, and update the matching selector.
+- The most breakage-prone: `messageContainer`, `sender`, `timestampLink` (+ `timestampTsAttr`),
+  `textBody`, `reactionPill`. Prefer `data-qa="..."` hooks over CSS classes — they survive longer.
+- After editing, reload the extension and reload the Slack tab.
+- **Record what broke and the fix here** (date, old → new selector) so the next break is faster.
+
+### Selector change log
+- _(none yet)_
+
+## Alerts not firing
+
+- Rules are pushed on connect and on edit. Reconnect (reload extension) after adding rules if the
+  daemon started later.
+- `regex` rules with invalid syntax silently never match — test the pattern.
+- `mention` with an empty pattern matches any `@`; set a handle (e.g. `cody`) to narrow.
+- Inspect stored rules/alerts: `sqlite3 ~/.local/share/slacker/slacker.db 'select * from alert_rules; select * from alerts;'`
+
+## MCP server returns nothing / agent can't see tools
+
+- `slacker-mcp` logs to **stderr** only (stdout is the JSON-RPC channel). Run it manually and pipe a
+  request to sanity-check:
+  ```bash
+  printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | ./target/release/slacker-mcp
+  ```
+- Empty results usually mean the daemon hasn't ingested that channel yet — browse it in Slack first.
+- The MCP server reads the same `SLACKER_DB`; if you overrode it for the daemon, set it for the MCP
+  registration too.
+
+## Duplicate or stale messages
+
+- Dedupe is `UNIQUE(channel_id, ts)`; re-scrapes upsert (refresh text/reactions). A message edited in
+  Slack updates on next scroll into view.
+
+## Two daemons / port in use
+
+- `Address already in use` → another daemon is running, or set a different `SLACKER_WS_ADDR` (and
+  update the extension `WS_URL`).

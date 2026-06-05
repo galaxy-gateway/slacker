@@ -1,0 +1,11 @@
+# Rust
+/server/target/
+**/*.rs.bk
+
+# Local data
+*.db
+*.db-wal
+*.db-shm
+
+# OS / editor
+.DS_Store

@@ -1,0 +1,28 @@
+// Shared WebSocket message-type constants between the extension and the Rust daemon.
+// Mirror of docs/ws-protocol.md and server/src/protocol.rs. Keep all three in sync.
+//
+// Loaded as a classic script in both contexts: via manifest content_scripts, and via
+// importScripts() in the (classic) service worker. Defines self.SLACKER_PROTOCOL.
+
+const SLACKER_PROTOCOL = {
+  // extension -> daemon
+  HELLO: "hello",
+  MESSAGE: "message",
+  THREAD: "thread",
+  REACTION: "reaction",
+  SET_RULES: "set_rules",
+  PING: "ping",
+
+  // daemon -> extension
+  ACK: "ack",
+  ALERT: "alert",
+  PONG: "pong",
+
+  // default daemon endpoint
+  WS_URL: "ws://127.0.0.1:8765",
+};
+
+// Expose as a global for both content scripts and the service worker (importScripts).
+if (typeof globalThis !== "undefined") {
+  globalThis.SLACKER_PROTOCOL = SLACKER_PROTOCOL;
+}
