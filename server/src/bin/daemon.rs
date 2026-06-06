@@ -79,31 +79,26 @@ impl State {
         }
     }
 
-    /// Run the write-as-user safety gate (#22) for a proposed action and record it in the audit
-    /// log. Returns the policy Decision. Does NOT send anything — write tools (#23/#24) call this
-    /// first, then relay to the extension only when `allow && !dry_run`.
-    async fn write_preflight(&self, args: Value) -> Result<Value> {
-        let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
-        let channel = args.get("channel").and_then(|v| v.as_str()).unwrap_or("");
-        let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
-        if action.is_empty() {
-            return Err(anyhow!("write_preflight requires an 'action'"));
-        }
-
+    /// Evaluate the write-as-user policy (#22) for a proposed action. Does NOT record or send.
+    async fn evaluate_write(&self, channel: &str, text: &str) -> Result<safety::Decision> {
         let cfg = db::get_write_config(&self.db).await?;
         let recent = db::count_recent_writes(&self.db, RATE_WINDOW_SECS).await?;
-        let decision = safety::evaluate(channel, text, &cfg, recent);
+        Ok(safety::evaluate(channel, text, &cfg, recent))
+    }
 
+    /// Preview-only (#22): run the gate, record the outcome, return the Decision. Sends nothing.
+    async fn write_preflight(&self, args: Value) -> Result<Value> {
+        let (action, channel, text) = write_args(&args)?;
+        let decision = self.evaluate_write(&channel, &text).await?;
         db::record_outbound(
             &self.db,
-            action,
-            Some(channel),
-            Some(text),
+            &action,
+            Some(&channel),
+            Some(&text),
             decision.status,
             &decision.reason,
         )
         .await?;
-
         Ok(json!({
             "allow": decision.allow,
             "dry_run": decision.dry_run,
@@ -111,6 +106,87 @@ impl State {
             "reason": decision.reason,
         }))
     }
+
+    /// Gate, then relay an actual write to the extension (#23/#24). The gate is authoritative here,
+    /// so MCP cannot bypass it. Every outcome is recorded in the audit log.
+    async fn execute_write(&self, args: Value) -> Result<Value> {
+        let (action, channel, text) = write_args(&args)?;
+        let decision = self.evaluate_write(&channel, &text).await?;
+
+        if !decision.allow {
+            db::record_outbound(
+                &self.db,
+                &action,
+                Some(&channel),
+                Some(&text),
+                "blocked",
+                &decision.reason,
+            )
+            .await?;
+            return Ok(
+                json!({ "sent": false, "blocked": true, "status": "blocked", "reason": decision.reason }),
+            );
+        }
+        if decision.dry_run {
+            db::record_outbound(
+                &self.db,
+                &action,
+                Some(&channel),
+                Some(&text),
+                "dry_run",
+                &decision.reason,
+            )
+            .await?;
+            return Ok(json!({
+                "sent": false, "dry_run": true, "status": "dry_run", "reason": decision.reason,
+                "would": { "action": action, "channel": channel, "text": text }
+            }));
+        }
+
+        // Allowed and live: relay to the extension's content script.
+        match self.dispatch_command(&action, args.clone()).await {
+            Ok(result) => {
+                db::record_outbound(
+                    &self.db,
+                    &action,
+                    Some(&channel),
+                    Some(&text),
+                    "sent",
+                    "delivered to extension",
+                )
+                .await?;
+                Ok(json!({ "sent": true, "status": "sent", "result": result }))
+            }
+            Err(e) => {
+                db::record_outbound(
+                    &self.db,
+                    &action,
+                    Some(&channel),
+                    Some(&text),
+                    "failed",
+                    &e.to_string(),
+                )
+                .await?;
+                Ok(json!({ "sent": false, "status": "failed", "error": e.to_string() }))
+            }
+        }
+    }
+}
+
+/// Extract (action, channel, text-for-policy) from write args.
+fn write_args(args: &Value) -> Result<(String, String, String)> {
+    let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+    if action.is_empty() {
+        return Err(anyhow!("write requires an 'action'"));
+    }
+    let channel = args.get("channel").and_then(|v| v.as_str()).unwrap_or("");
+    // Policy text: message body for sends; emoji for reactions; empty for mark_read.
+    let text = args
+        .get("text")
+        .or_else(|| args.get("emoji"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
+    Ok((action.to_string(), channel.to_string(), text.to_string()))
 }
 
 #[tokio::main]
@@ -143,7 +219,9 @@ async fn main() -> Result<()> {
                 match action.as_str() {
                     // Safety gate (#22) — server-side, never touches the extension.
                     "write_preflight" => st.write_preflight(args).await,
-                    // Everything else relays to the extension (#9).
+                    // Gated write: gate -> relay -> audit (#23/#24).
+                    "write" => st.execute_write(args).await,
+                    // Everything else relays straight to the extension (#9).
                     _ => st.dispatch_command(&action, args).await,
                 }
             });

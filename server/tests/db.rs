@@ -228,12 +228,26 @@ async fn write_config_and_audit_round_trip() {
     let got = db::get_write_config(&db).await.unwrap();
     assert!(got.enabled && !got.dry_run && got.allowlist == vec!["C1".to_string()]);
 
-    db::record_outbound(&db, "send_message", Some("C1"), Some("hi"), "proposed", "ok")
-        .await
-        .unwrap();
-    db::record_outbound(&db, "send_message", Some("C1"), Some("x"), "blocked", "nope")
-        .await
-        .unwrap();
+    db::record_outbound(
+        &db,
+        "send_message",
+        Some("C1"),
+        Some("hi"),
+        "proposed",
+        "ok",
+    )
+    .await
+    .unwrap();
+    db::record_outbound(
+        &db,
+        "send_message",
+        Some("C1"),
+        Some("x"),
+        "blocked",
+        "nope",
+    )
+    .await
+    .unwrap();
     let log = db::list_outbound(&db, 10).await.unwrap();
     assert_eq!(log.len(), 2);
     // Recent non-blocked count (for rate limiting) excludes the blocked row.

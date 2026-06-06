@@ -277,8 +277,67 @@ fn tool_defs() -> Value {
                     "text": { "type": "string", "description": "proposed message text" }
                 }
             }
+        },
+        {
+            "name": "send_message",
+            "description": "Post a message to a channel AS THE USER via the live Slack tab. Gated by the write policy (off by default; dry-run/allowlist/broadcast-block/rate-limit) and confirmed in-page. Returns {sent, status, ...}.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name (must be open in Slack)" },
+                    "text": { "type": "string" }
+                },
+                "required": ["channel", "text"]
+            },
+            "annotations": write_action()
+        },
+        {
+            "name": "reply_in_thread",
+            "description": "Reply in a thread AS THE USER via the live Slack tab. Same gating + confirm as send_message.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string" },
+                    "thread_ts": { "type": "string", "description": "root message ts" },
+                    "text": { "type": "string" }
+                },
+                "required": ["channel", "thread_ts", "text"]
+            },
+            "annotations": write_action()
+        },
+        {
+            "name": "add_reaction",
+            "description": "Add an emoji reaction to a message AS THE USER. Gated + confirmed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string" },
+                    "ts": { "type": "string", "description": "target message ts" },
+                    "emoji": { "type": "string", "description": "emoji name without colons, e.g. thumbsup" }
+                },
+                "required": ["channel", "ts", "emoji"]
+            },
+            "annotations": write_action()
+        },
+        {
+            "name": "mark_read",
+            "description": "Mark a channel read (clear unread) AS THE USER. Gated + confirmed.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string" },
+                    "ts": { "type": "string", "description": "optional; mark read up to this ts" }
+                },
+                "required": ["channel"]
+            },
+            "annotations": write_action()
         }
     ])
+}
+
+/// Write tools: not read-only, and outward-facing (a send is hard to undo).
+fn write_action() -> Value {
+    json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
 }
 
 /// All current tools are read-only; advertise it so MCP clients can gate write tools later (#21).
@@ -433,6 +492,48 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             control::call(
                 "write_preflight",
                 json!({ "action": action, "channel": channel, "text": text }),
+            )
+            .await
+        }
+
+        // ---- write tools (#23/#24): gated server-side, then relayed to the extension ----
+        "send_message" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let text = s("text").ok_or_else(|| anyhow::anyhow!("text required"))?;
+            control::call(
+                "write",
+                json!({ "action": "send_message", "channel": channel, "text": text }),
+            )
+            .await
+        }
+
+        "reply_in_thread" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
+            let text = s("text").ok_or_else(|| anyhow::anyhow!("text required"))?;
+            control::call(
+                "write",
+                json!({ "action": "reply_in_thread", "channel": channel, "thread_ts": thread_ts, "text": text }),
+            )
+            .await
+        }
+
+        "add_reaction" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let ts = s("ts").ok_or_else(|| anyhow::anyhow!("ts required"))?;
+            let emoji = s("emoji").ok_or_else(|| anyhow::anyhow!("emoji required"))?;
+            control::call(
+                "write",
+                json!({ "action": "add_reaction", "channel": channel, "ts": ts, "emoji": emoji }),
+            )
+            .await
+        }
+
+        "mark_read" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            control::call(
+                "write",
+                json!({ "action": "mark_read", "channel": channel, "ts": s("ts") }),
             )
             .await
         }

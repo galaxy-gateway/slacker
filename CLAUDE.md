@@ -58,8 +58,10 @@ keyword/regex/mention/channel/reaction), `control.rs` (Unix control socket), `sa
 **Write safety (#22):** writes are default-deny. Every outbound write must pass
 `safety::evaluate` (enabled / dry-run / broadcast-block / channel allowlist / rate limit) via the
 daemon's `write_preflight`, which records the outcome in `outbound_actions`. Policy lives in
-`settings.write_config`, set from the popup. `preview_write` (MCP) runs the gate without sending;
-real send tools (#23/#24) are not built yet and must route through the same gate.
+`settings.write_config`, set from the popup. Flow: MCP `send_message`/`reply_in_thread`/
+`add_reaction`/`mark_read` → control `write` → daemon `execute_write` (gate → relay → audit) →
+extension `content/actions.js` (in-page confirm → DOM action). `preview_write` runs the gate without
+sending. The gate is authoritative in the daemon; MCP cannot bypass it.
 
 **Live command relay (#9/#10):** reads go direct-to-SQLite, but live/write actions go
 MCP →(`control.sock`)→ daemon →(WS `command`/`command_result`)→ extension. The daemon's per-WS

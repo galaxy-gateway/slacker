@@ -91,10 +91,13 @@ Then in the agent (all read-only, results are `{items, count, next_cursor}`):
 `list_outbound_actions`, `preview_write`. Paginated tools accept `limit` + `cursor` (pass the prior
 response's `next_cursor`) and `before`/`after`/`since` bounds.
 
-**Write-as-user is gated and off by default (#22).** No send tools exist yet; `preview_write` runs a
-proposed write through the safety policy (default-deny, dry-run, broadcast block, channel allowlist,
-rate limit) and logs it to `outbound_actions` without sending. Configure the policy in the popup's
-**Write policy** section.
+**Write tools (#23/#24):** `send_message`, `reply_in_thread`, `add_reaction`, `mark_read`. They post
+**as you** via the live Slack tab and are **off by default** — every call passes the server-side
+write policy (default-deny, dry-run, broadcast block, channel allowlist, rate limit) AND an in-page
+confirmation before the DOM is touched. Every attempt is logged to `outbound_actions`. Enable + tune
+in the popup's **Write policy** section; start with dry-run on. `preview_write` runs the gate without
+sending. Reaching Slack's DOM is the fragile part (selectors in `content/actions.js` /
+`selectors.js`) — verify on the live app.
 
 ## Verify end-to-end
 

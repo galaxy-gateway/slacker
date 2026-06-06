@@ -530,7 +530,7 @@ pub async fn set_write_config(db: &Db, cfg: &WriteConfig) -> Result<()> {
 pub async fn count_recent_writes(db: &Db, window_secs: i64) -> Result<i64> {
     Ok(sqlx::query_scalar(
         "SELECT COUNT(*) FROM outbound_actions
-         WHERE status <> 'blocked' AND created_at >= strftime('%s','now') - ?1",
+         WHERE status NOT IN ('blocked','failed') AND created_at >= strftime('%s','now') - ?1",
     )
     .bind(window_secs)
     .fetch_one(db)

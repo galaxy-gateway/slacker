@@ -52,6 +52,18 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
 - Scrolling too fast can skip rows on slow machines — the built-in settle delay (~750ms/batch)
   usually covers it; if you see gaps, scroll that range manually to fill them.
 
+## Write tools do nothing / "compose box not found"
+
+- Writes are **off by default**. Enable in the popup's Write policy and turn **dry-run off** to
+  actually send (dry-run returns what it *would* do). Check `list_outbound_actions` / the
+  `outbound_actions` table for the status + reason of each attempt.
+- "compose box not found" / "thread pane not open": the target channel/thread must be **open and
+  focused** in the Slack tab — write actions drive the visible composer.
+- Every write also shows an **in-page confirm dialog**; cancelling reports "user declined".
+- The DOM mechanics (Quill editor insert, send button, reaction picker) are the fragile part; if a
+  send silently fails, the selectors in `content/actions.js` / `selectors.js` likely need updating
+  for the current Slack UI. `add_reaction`/`mark_read` are best-effort.
+
 ## Duplicate or stale messages
 
 - Dedupe is `UNIQUE(channel_id, ts)`; re-scrapes upsert (refresh text/reactions). A message edited in

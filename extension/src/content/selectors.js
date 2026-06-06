@@ -29,6 +29,14 @@ const SLACKER_SELECTORS = {
   // Channel header — used to derive the current channel name/id.
   channelHeaderName: '[data-qa="channel_name"], .p-view_header__channel_title',
   // Slack routes are /client/{TEAM}/{CHANNEL}; we parse channel id from the URL.
+
+  // --- write actions (#23/#24) — the most fragile selectors; verify on real Slack ---
+  // The Quill contenteditable message input. Channel composer vs thread composer are the same
+  // class; we scope the thread one under `threadPane`.
+  composeBox: '.ql-editor[contenteditable="true"]',
+  sendButton: '[data-qa="texty_send_button"]',
+  addReactionButton: '[data-qa="add_reaction"], [data-qa="reaction_add"]',
+  emojiPickerSearch: '[data-qa="emoji_picker_search_input"], .p-emoji_picker__filter input',
 };
 
 if (typeof globalThis !== "undefined") {
