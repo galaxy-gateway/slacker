@@ -1,0 +1,72 @@
+# CLAUDE.md
+
+This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+
+## Attribution
+- Do NOT add any AI/Claude attribution to anything: no `Co-Authored-By: Claude`, no
+  "Generated with Claude Code", no tool credit in commits, PRs, issues, code comments, or docs.
+- This overrides the global instruction to append `Co-Authored-By` to commits.
+
+## Commands
+`make` (self-documenting — `make help` lists all targets). Run from repo root.
+
+- `make build` / `make release` — build the Rust server (debug / optimized).
+- `make serve` — run the always-on daemon (release). `make run` for debug.
+- `make smoke` — end-to-end test: boots daemon on a temp DB, drives it over WebSocket with a
+  Node client, asserts ingest + alert + MCP read. **This is the main integration test.**
+- `make test` — `cargo test` (server unit/integration tests).
+- `make lint` — `cargo clippy --all-targets -D warnings`. `make fmt` — `cargo fmt`.
+- `make db-stats` / `make db-reset` / `make db-path` — inspect/clear the SQLite DB.
+- `make mcp-register` — `claude mcp add slacker -- <release>/slacker-mcp`.
+
+Direct cargo (run inside `server/`): `cargo test <name>` for a single test;
+`cargo build --bin slacker-daemon` / `--bin slacker-mcp` to build one binary.
+Override config via env: `SLACKER_DB`, `SLACKER_WS_ADDR`, `RUST_LOG` (Makefile forwards these).
+
+Test the MCP server by hand (stdout is the JSON-RPC channel; logs go to stderr):
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | server/target/debug/slacker-mcp
+```
+
+## Architecture
+
+Pipeline: **Slack web DOM → Chrome extension → WebSocket → Rust daemon → SQLite → stdio MCP → agent.**
+
+**Two Rust binaries, one shared SQLite file (WAL).** This split is the central design decision: a
+stdio MCP server is spawned per agent session and dies with it, but the extension's WebSocket needs
+an always-on listener. So:
+- `slacker-daemon` (`server/src/bin/daemon.rs`) — always-on, the **only writer**. Accepts the
+  extension's WS connection on `127.0.0.1:8765`, deserializes frames into `protocol::Inbound`,
+  upserts to SQLite, runs `alerts::evaluate` on every message/thread-reply/reaction, and pushes
+  `alert` frames back to the extension.
+- `slacker-mcp` (`server/src/bin/mcp.rs`) — spawned per session, **read-only**. Hand-rolled JSON-RPC
+  2.0 over newline-delimited stdio (no SDK). Opens the same DB read-side and answers `tools/call`.
+
+Shared lib (`server/src/`): `db.rs` (sqlx pool, WAL, migrations, all queries), `models.rs` (DB rows
++ wire structs), `protocol.rs` (WS frame enums — the extension contract), `alerts.rs` (rule engine:
+keyword/regex/mention/channel/reaction). DB path `~/.local/share/slacker/slacker.db` (`SLACKER_DB`).
+
+**Chrome extension (MV3, `extension/`).** DOM scraping — no Slack tokens/API.
+- `content/scraper.js` — `MutationObserver` on the message list; parses messages/reactions.
+- `content/thread-reader.js` — scrapes the open thread pane.
+- `content/selectors.js` — **every** fragile Slack selector is isolated here; UI-breakage fixes go
+  in this one file only.
+- `background/service-worker.js` — the **single** WebSocket owner (one connection even across
+  multiple Slack tabs). MV3 kills idle service workers (~30s), so it uses `chrome.alarms` (~25s)
+  keepalive + exponential-backoff reconnect + an outbound queue while disconnected.
+- `popup/` — connection status + alert-rule CRUD (persisted in `chrome.storage`, pushed via
+  `set_rules`).
+
+**Wire contract lives in three files that MUST stay in sync:**
+`extension/src/shared/protocol.js` ⇆ `server/src/protocol.rs` ⇆ `docs/ws-protocol.md`. Adding a
+frame type means editing all three.
+
+## Conventions
+- All fragile Slack DOM selectors live only in `extension/src/content/selectors.js`.
+- Schema changes go in a new `server/migrations/000N_*.sql` (the `db::open` loader splits on `;` and
+  runs each statement; statements must be idempotent — `CREATE TABLE IF NOT EXISTS`, etc.).
+- Message `ts` (string, e.g. `1717600001.002`) is the per-message key and thread root id; it sorts
+  chronologically. `ingested_at`/`matched_at`/`last_seen` are epoch seconds (when Slacker saw it).
+- The MCP server (`slacker-mcp`) must keep stdout pure JSON-RPC — all logs go to stderr.
+- Document plans/issues/debugging in `docs/`. Phased roadmap is `docs/roadmap.md`; open work is
+  tracked as GitHub issues on `galaxy-gateway/slacker` (labels: `phase:N`, `area:*`, `safety`).

@@ -6,18 +6,28 @@
 - Google Chrome (or Chromium) with Developer mode.
 - An MCP-capable agent client (Claude Code, Claude Desktop, etc.).
 
+> The `Makefile` wraps every step. Run `make` to list targets. Commands below show the `make`
+> target first, with the raw equivalent underneath.
+
+## 0. (optional) Verify the server half before touching Chrome
+
+```bash
+make smoke   # fake Slack frames -> ingest -> alerts -> MCP read; prints PASS
+```
+
 ## 1. Build the server
 
 ```bash
-cd server
-cargo build --release
-# produces target/release/slacker-daemon and target/release/slacker-mcp
+make release
+# raw: cd server && cargo build --release
+# produces server/target/release/slacker-daemon and slacker-mcp
 ```
 
 ## 2. Run the daemon (keep running)
 
 ```bash
-./target/release/slacker-daemon
+make serve
+# raw: ./server/target/release/slacker-daemon
 # logs: listening ws://127.0.0.1:8765  + opens ~/.local/share/slacker/slacker.db
 ```
 
@@ -50,7 +60,8 @@ desktop notification and is recorded in the `alerts` table.
 Claude Code:
 
 ```bash
-claude mcp add slacker -- /absolute/path/to/server/target/release/slacker-mcp
+make mcp-register
+# raw: claude mcp add slacker -- /absolute/path/to/server/target/release/slacker-mcp
 ```
 
 Or add to your client's MCP config (stdio transport):
@@ -69,5 +80,9 @@ Then in the agent: `list_channels`, `get_channel_history`, `get_thread`, `search
 ## Verify end-to-end
 
 ```bash
-sqlite3 ~/.local/share/slacker/slacker.db 'select count(*) from messages;'  # grows as you browse Slack
+make db-stats   # row counts; messages climb as you browse Slack
+# raw: sqlite3 ~/.local/share/slacker/slacker.db 'select count(*) from messages;'
 ```
+
+To explore the data by hand (schema + ready-to-run queries), see
+[`querying.md`](querying.md).

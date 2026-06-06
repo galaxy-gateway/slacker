@@ -53,8 +53,10 @@ extension popup. Ask your agent to call `list_channels`, `get_channel_history`, 
 - [`docs/architecture.md`](docs/architecture.md) — data flow, lifecycle gotchas
 - [`docs/setup.md`](docs/setup.md) — build, install, register
 - [`docs/ws-protocol.md`](docs/ws-protocol.md) — extension ↔ daemon message schema
+- [`docs/querying.md`](docs/querying.md) — query the SQLite DB directly with the `sqlite3` CLI
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) — common issues (DOM breakage, SW death)
 - [`docs/plan.md`](docs/plan.md) — original design plan
+- [`docs/roadmap.md`](docs/roadmap.md) — proposed feature enhancements (phased)
 
 ## Caveats
 
