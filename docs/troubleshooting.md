@@ -52,6 +52,21 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
 - Scrolling too fast can skip rows on slow machines — the built-in settle delay (~750ms/batch)
   usually covers it; if you see gaps, scroll that range manually to fill them.
 
+### Backfill stuck on "scrolling… 0 batches (oldest ts ?)"
+
+- That frozen reading is the placeholder the popup writes on Start; if it never advances, the
+  `startBackfill` message never reached the content script, so the scroll loop never ran.
+- Most common cause: the **active tab is not a Slack page** (Slack is in another tab/window, or the
+  focused tab is something else). The popup sends to the active tab only. As of v0.8.2 it checks the
+  tab is a `*.slack.com` page and reports `open and focus a Slack channel tab first` instead of
+  faking a running state — focus the Slack channel tab and rerun.
+- v0.8.2 also makes `backfill.js` self-reporting: it emits `starting` the instant the loop is live
+  and surfaces any thrown error as `error: …`. So a real stall now shows a reason rather than a
+  silent freeze. If you still see `0 batches` with no `starting`, reload the unpacked extension so
+  the updated content script loads.
+- `oldest ts ?` on its own (with batches climbing) just means the `messageContainer` selector isn't
+  matching the rendered rows — check `selectors.js` against the current Slack DOM.
+
 ## Write tools do nothing / "compose box not found"
 
 - Writes are **off by default**. Enable in the popup's Write policy and turn **dry-run off** to

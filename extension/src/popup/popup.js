@@ -79,17 +79,31 @@ const backfillStart = document.getElementById("backfill-start");
 const backfillStop = document.getElementById("backfill-stop");
 const backfillStatus = document.getElementById("backfill-status");
 
-function sendToActiveTab(cmd) {
+function sendToSlackTab(cmd, onMissing) {
+  // Target the focused tab, but only if it's actually a Slack page — otherwise the message goes
+  // to a tab with no content script (or no listener) and is dropped silently.
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
-    if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { cmd });
+    const tab = tabs[0];
+    if (!tab || !/^https:\/\/[^/]*\.slack\.com\//.test(tab.url || "")) {
+      if (onMissing) onMissing();
+      return;
+    }
+    chrome.tabs.sendMessage(tab.id, { cmd }, () => {
+      // Content script not present/ready on this tab: report rather than hang.
+      if (chrome.runtime.lastError && onMissing) onMissing();
+    });
   });
 }
 
 backfillStart.addEventListener("click", () => {
-  chrome.storage.local.set({ slackerBackfill: { running: true, scrolls: 0, reason: "" } });
-  sendToActiveTab("startBackfill");
+  chrome.storage.local.set({ slackerBackfill: { running: true, scrolls: 0, reason: "starting" } });
+  sendToSlackTab("startBackfill", () =>
+    chrome.storage.local.set({
+      slackerBackfill: { running: false, done: true, scrolls: 0, reason: "open and focus a Slack channel tab first" },
+    })
+  );
 });
-backfillStop.addEventListener("click", () => sendToActiveTab("stopBackfill"));
+backfillStop.addEventListener("click", () => sendToSlackTab("stopBackfill"));
 
 function refreshBackfill() {
   chrome.storage.local.get(["slackerBackfill"], (r) => {

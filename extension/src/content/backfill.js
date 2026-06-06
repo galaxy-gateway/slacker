@@ -27,12 +27,17 @@
   }
 
   async function run() {
+    running = true;
+    // Emit progress up-front so the popup leaves its "starting" placeholder the moment the loop
+    // is actually live — a frozen 0-batches reading then unambiguously means run() never started.
+    progress({ running: true, done: false, scrolls: 0, topTs: null, reason: "starting" });
+
     const list = document.querySelector(S.messageList);
     if (!list) {
+      running = false;
       progress({ running: false, done: true, scrolls: 0, reason: "no message list on this page" });
       return;
     }
-    running = true;
     let scrolls = 0;
     let stable = 0;
     let lastTop = topTs();
@@ -70,7 +75,14 @@
 
   chrome.runtime.onMessage.addListener((msg) => {
     if (!msg) return;
-    if (msg.cmd === "startBackfill" && !running) run();
+    if (msg.cmd === "startBackfill") {
+      if (running) return; // already scrolling; ignore re-entry
+      // Surface any unexpected throw instead of letting the listener die silently (which would
+      // leave the popup frozen on its placeholder forever).
+      run().catch((e) =>
+        progress({ running: false, done: true, scrolls: 0, reason: "error: " + (e && e.message) })
+      );
+    }
     if (msg.cmd === "stopBackfill") running = false;
   });
 })();
