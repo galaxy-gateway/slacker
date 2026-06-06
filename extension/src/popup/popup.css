@@ -7,6 +7,8 @@ h2 { font-size: 12px; text-transform: uppercase; color: #616061; margin: 14px 0 
 .status.connected { background: #2eb67d; }
 .status.disconnected { background: #e01e5a; }
 .muted { color: #616061; font-size: 11px; }
+.warn { margin-top: 6px; padding: 6px 8px; background: #fdeaef; border: 1px solid #e01e5a; border-radius: 4px; font-size: 11px; color: #8a1538; }
+.warn code { background: #f6dde4; padding: 0 3px; border-radius: 3px; }
 form { display: flex; gap: 4px; }
 select, input, button { font-size: 12px; padding: 4px 6px; border: 1px solid #ddd; border-radius: 4px; }
 input { flex: 1; }

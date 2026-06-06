@@ -6,6 +6,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Wire-contract version. Bump when a frame's shape changes incompatibly. The extension sends its
+/// version in `hello`; the daemon replies with its own in `ack` and warns on mismatch (#46).
+pub const PROTOCOL_VERSION: u32 = 1;
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Inbound {
@@ -25,6 +29,9 @@ pub struct Hello {
     pub user: String,
     #[serde(default)]
     pub url: String,
+    /// Extension's wire-contract version. 0 if an older extension omits it.
+    #[serde(default)]
+    pub protocol_version: u32,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -98,9 +105,15 @@ fn one() -> i64 {
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
 pub enum Outbound {
-    Ack,
+    Ack(AckData),
     Pong,
     Alert(AlertPush),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct AckData {
+    /// Daemon's wire-contract version, so the extension can detect a mismatch.
+    pub protocol_version: u32,
 }
 
 #[derive(Debug, Clone, Serialize)]

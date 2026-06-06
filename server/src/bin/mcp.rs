@@ -183,11 +183,11 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
 
         "get_channel_history" => {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
-            let id = db::resolve_channel(db, &channel)
-                .await?
-                .unwrap_or(channel);
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             let limit = i("limit").unwrap_or(50).clamp(1, 1000);
-            Ok(json!(db::channel_history(db, &id, limit, i("since")).await?))
+            Ok(json!(
+                db::channel_history(db, &id, limit, i("since")).await?
+            ))
         }
 
         "get_thread" => {

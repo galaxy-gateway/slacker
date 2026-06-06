@@ -52,6 +52,15 @@ function connect() {
     } catch {
       return;
     }
+    if (msg.type === P.ACK) {
+      const dv = msg.data && msg.data.protocol_version;
+      if (dv != null && dv !== P.VERSION) {
+        console.warn(`Slacker protocol mismatch: extension v${P.VERSION}, daemon v${dv}`);
+        chrome.storage.local.set({ slackerProtocolMismatch: { extension: P.VERSION, daemon: dv } });
+      } else {
+        chrome.storage.local.remove("slackerProtocolMismatch");
+      }
+    }
     if (msg.type === P.ALERT) {
       const a = msg.data || {};
       chrome.notifications.create({
@@ -100,6 +109,12 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     rules = payload.rules || [];
     chrome.storage.local.set({ slackerRules: rules });
     enqueue({ type: P.SET_RULES, data: { rules } });
+  }
+  if (payload && payload.cmd === "selectorHealth") {
+    const broken = payload.state === "broken";
+    chrome.storage.local.set({ slackerSelectorBroken: broken });
+    chrome.action.setBadgeText({ text: broken ? "!" : "" });
+    chrome.action.setBadgeBackgroundColor({ color: "#e01e5a" });
   }
   return false;
 });

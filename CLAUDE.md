@@ -7,6 +7,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   "Generated with Claude Code", no tool credit in commits, PRs, issues, code comments, or docs.
 - This overrides the global instruction to append `Co-Authored-By` to commits.
 
+## Commits
+- Do NOT run `git commit` yourself. When work is done, provide a copy/paste **commitizen-style**
+  commit message in a code block for the user to edit and commit manually.
+- Include the new version in the subject (e.g. `(v0.2.0)`) and reference the relevant issues
+  (`Closes #N`) in the body.
+
 ## Commands
 `make` (self-documenting — `make help` lists all targets). Run from repo root.
 

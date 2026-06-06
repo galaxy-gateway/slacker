@@ -83,6 +83,34 @@
     if (thread) send({ type: P.THREAD, data: thread });
   }
 
+  // Selector-break detection (#40): if a channel view clearly rendered (message list present,
+  // non-trivial content) but we parse zero message containers, our selectors are likely stale
+  // after a Slack UI change. Surface it instead of silently capturing nothing.
+  let healthState = null; // 'ok' | 'broken'
+  function checkSelectorHealth() {
+    const onChannel = /\/client\/[^/]+\/[^/]+/.test(location.pathname);
+    const list = document.querySelector(S.messageList);
+    if (!onChannel || !list) return; // not a channel view; inconclusive
+    const containers = document.querySelectorAll(S.messageContainer).length;
+    // List exists and has rendered height but no parsable messages -> broken.
+    const rendered = list.scrollHeight > 200;
+    const state = containers === 0 && rendered ? "broken" : "ok";
+    if (state !== healthState) {
+      healthState = state;
+      try {
+        chrome.runtime.sendMessage({ cmd: "selectorHealth", state, url: location.href });
+      } catch (e) {
+        /* SW asleep; next tick retries */
+      }
+      if (state === "broken") {
+        console.warn(
+          "Slacker: message list present but 0 messages parsed — selectors may be broken by a " +
+            "Slack update. See docs/troubleshooting.md (edit content/selectors.js)."
+        );
+      }
+    }
+  }
+
   // Initial sweep of whatever is already rendered.
   function initialScan() {
     document.querySelectorAll(S.messageContainer).forEach(emitMessage);
@@ -106,6 +134,9 @@
   function start() {
     observer.observe(document.body, { childList: true, subtree: true });
     initialScan();
+    // Re-check selector health periodically (page is virtualized; give it time to render).
+    setInterval(checkSelectorHealth, 5000);
+    setTimeout(checkSelectorHealth, 2000);
     // Announce presence so the daemon can label the workspace/user.
     send({
       type: P.HELLO,
@@ -113,6 +144,7 @@
         workspace: location.host,
         user: document.title || "",
         url: location.href,
+        protocol_version: P.VERSION,
       },
     });
   }

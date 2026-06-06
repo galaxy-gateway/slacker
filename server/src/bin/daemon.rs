@@ -12,7 +12,7 @@ use tokio_tungstenite::tungstenite::Message as WsMessage;
 use slacker::alerts::{self, Event, EventKind};
 use slacker::db::{self, Db};
 use slacker::models::AlertRule;
-use slacker::protocol::{AlertPush, Inbound, Outbound};
+use slacker::protocol::{AckData, AlertPush, Inbound, Outbound, PROTOCOL_VERSION};
 
 struct State {
     db: Db,
@@ -91,8 +91,17 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
         Inbound::Ping => vec![Outbound::Pong],
 
         Inbound::Hello(h) => {
-            tracing::info!(workspace = %h.workspace, "hello");
-            vec![Outbound::Ack]
+            if h.protocol_version != PROTOCOL_VERSION {
+                tracing::warn!(
+                    extension = h.protocol_version,
+                    daemon = PROTOCOL_VERSION,
+                    "protocol version mismatch — extension may be stale; update it"
+                );
+            }
+            tracing::info!(workspace = %h.workspace, protocol = h.protocol_version, "hello");
+            vec![Outbound::Ack(AckData {
+                protocol_version: PROTOCOL_VERSION,
+            })]
         }
 
         Inbound::SetRules(s) => {
@@ -102,7 +111,9 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             let reloaded = db::load_rules(&state.db).await.unwrap_or_default();
             *state.rules.write().await = reloaded;
             tracing::info!(count = s.rules.len(), "rules updated");
-            vec![Outbound::Ack]
+            vec![Outbound::Ack(AckData {
+                protocol_version: PROTOCOL_VERSION,
+            })]
         }
 
         Inbound::Message(m) => {

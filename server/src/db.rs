@@ -115,21 +115,21 @@ pub async fn insert_alert(
     ts: &str,
     summary: &str,
 ) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO alerts (rule_id, channel_id, ts, summary) VALUES (?1, ?2, ?3, ?4)",
-    )
-    .bind(rule_id)
-    .bind(channel_id)
-    .bind(ts)
-    .bind(summary)
-    .execute(db)
-    .await?;
+    sqlx::query("INSERT INTO alerts (rule_id, channel_id, ts, summary) VALUES (?1, ?2, ?3, ?4)")
+        .bind(rule_id)
+        .bind(channel_id)
+        .bind(ts)
+        .bind(summary)
+        .execute(db)
+        .await?;
     Ok(())
 }
 
 pub async fn replace_rules(db: &Db, rules: &[AlertRule]) -> Result<()> {
     let mut tx = db.begin().await?;
-    sqlx::query("DELETE FROM alert_rules").execute(&mut *tx).await?;
+    sqlx::query("DELETE FROM alert_rules")
+        .execute(&mut *tx)
+        .await?;
     for r in rules {
         sqlx::query(
             "INSERT INTO alert_rules (kind, pattern, channel_filter, enabled)

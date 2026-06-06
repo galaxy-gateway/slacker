@@ -9,6 +9,9 @@ const patternEl = document.getElementById("rule-pattern");
 
 let rules = [];
 
+const warnSelectors = document.getElementById("warn-selectors");
+const warnProtocol = document.getElementById("warn-protocol");
+
 function refreshStatus() {
   chrome.runtime.sendMessage({ cmd: "getStatus" }, (res) => {
     if (!res) return;
@@ -16,6 +19,19 @@ function refreshStatus() {
     statusEl.className = "status " + res.status;
     queuedEl.textContent = "queued: " + (res.queued ?? 0);
   });
+  chrome.storage.local.get(
+    ["slackerSelectorBroken", "slackerProtocolMismatch"],
+    (r) => {
+      warnSelectors.hidden = !r.slackerSelectorBroken;
+      const pm = r.slackerProtocolMismatch;
+      if (pm) {
+        warnProtocol.hidden = false;
+        warnProtocol.textContent = `⚠ Protocol mismatch: extension v${pm.extension}, daemon v${pm.daemon}. Update the stale side.`;
+      } else {
+        warnProtocol.hidden = true;
+      }
+    }
+  );
 }
 
 function renderRules() {

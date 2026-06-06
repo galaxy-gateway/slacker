@@ -4,12 +4,17 @@ Transport: WebSocket text frames, one JSON object per frame, shape `{ "type": ..
 Endpoint: `ws://127.0.0.1:8765` (default). Source of truth: `extension/src/shared/protocol.js` and
 `server/src/protocol.rs` — keep this doc in sync with both.
 
+**Protocol version:** current `1` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). The
+extension sends `protocol_version` in `hello`; the daemon returns its version in `ack` and logs a
+warning on mismatch, and the extension popup shows a warning. Bump it when a frame shape changes
+incompatibly.
+
 ## Extension → daemon
 
 ### `hello`
-First frame after connect; labels the workspace/user.
+First frame after connect; labels the workspace/user and declares the protocol version.
 ```json
-{ "type": "hello", "data": { "workspace": "acme.slack.com", "user": "cody", "url": "https://app.slack.com/..." } }
+{ "type": "hello", "data": { "workspace": "acme.slack.com", "user": "cody", "url": "https://app.slack.com/...", "protocol_version": 1 } }
 ```
 
 ### `message`
@@ -51,9 +56,9 @@ Keepalive. Daemon replies `pong`.
 ## Daemon → extension
 
 ### `ack`
-Acknowledges `hello` / `set_rules`.
+Acknowledges `hello` / `set_rules`; carries the daemon's protocol version.
 ```json
-{ "type": "ack" }
+{ "type": "ack", "data": { "protocol_version": 1 } }
 ```
 
 ### `alert`

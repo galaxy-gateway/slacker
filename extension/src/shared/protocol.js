@@ -5,6 +5,9 @@
 // importScripts() in the (classic) service worker. Defines self.SLACKER_PROTOCOL.
 
 const SLACKER_PROTOCOL = {
+  // wire-contract version; must match PROTOCOL_VERSION in server/src/protocol.rs (#46)
+  VERSION: 1,
+
   // extension -> daemon
   HELLO: "hello",
   MESSAGE: "message",
