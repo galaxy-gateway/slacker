@@ -70,3 +70,6 @@ frame type means editing all three.
 - The MCP server (`slacker-mcp`) must keep stdout pure JSON-RPC — all logs go to stderr.
 - Document plans/issues/debugging in `docs/`. Phased roadmap is `docs/roadmap.md`; open work is
   tracked as GitHub issues on `galaxy-gateway/slacker` (labels: `phase:N`, `area:*`, `safety`).
+- Always bump the version as part of the code change itself — edit `server/Cargo.toml` (semver:
+  patch=fix, minor=feature, major=breaking) in the same commit as the change, and include the new
+  version in the commit message. Don't defer the bump to a separate follow-up commit.

@@ -9,10 +9,17 @@ pub mod protocol;
 use std::path::PathBuf;
 
 /// Default SQLite path: ~/.local/share/slacker/slacker.db (overridable via SLACKER_DB).
+///
+/// Uses XDG `~/.local/share` on every platform on purpose. `dirs::data_dir()` resolves
+/// to `~/Library/Application Support` on macOS, which would split the daemon (writer) and
+/// MCP (reader) onto two different DB files — the Makefile pins `SLACKER_DB` to the XDG
+/// path, so the default must match it cross-platform.
 pub fn db_path() -> PathBuf {
     if let Ok(p) = std::env::var("SLACKER_DB") {
         return PathBuf::from(p);
     }
-    let base = dirs::data_dir().unwrap_or_else(|| PathBuf::from("."));
+    let base = dirs::home_dir()
+        .map(|h| h.join(".local").join("share"))
+        .unwrap_or_else(|| PathBuf::from("."));
     base.join("slacker").join("slacker.db")
 }
