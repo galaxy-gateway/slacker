@@ -212,6 +212,35 @@ async fn user_activity_and_mentions_and_reactions() {
 }
 
 #[tokio::test]
+async fn write_config_and_audit_round_trip() {
+    let (_d, db) = fresh().await;
+    // Defaults: writes off, dry-run on.
+    let def = db::get_write_config(&db).await.unwrap();
+    assert!(!def.enabled && def.dry_run);
+
+    let cfg = slacker::models::WriteConfig {
+        enabled: true,
+        dry_run: false,
+        allowlist: vec!["C1".into()],
+        ..Default::default()
+    };
+    db::set_write_config(&db, &cfg).await.unwrap();
+    let got = db::get_write_config(&db).await.unwrap();
+    assert!(got.enabled && !got.dry_run && got.allowlist == vec!["C1".to_string()]);
+
+    db::record_outbound(&db, "send_message", Some("C1"), Some("hi"), "proposed", "ok")
+        .await
+        .unwrap();
+    db::record_outbound(&db, "send_message", Some("C1"), Some("x"), "blocked", "nope")
+        .await
+        .unwrap();
+    let log = db::list_outbound(&db, 10).await.unwrap();
+    assert_eq!(log.len(), 2);
+    // Recent non-blocked count (for rate limiting) excludes the blocked row.
+    assert_eq!(db::count_recent_writes(&db, 3600).await.unwrap(), 1);
+}
+
+#[tokio::test]
 async fn alerts_insert_and_list_unacked_filter() {
     let (_d, db) = fresh().await;
     db::insert_alert(&db, Some(1), "C1", "1.0", "match")

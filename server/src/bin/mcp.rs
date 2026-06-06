@@ -249,6 +249,34 @@ fn tool_defs() -> Value {
             "description": "Check whether a live Slack browser tab (the extension) is connected to the daemon. Returns {connected, pong|error}. Relayed via the daemon control socket.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": read_only()
+        },
+        {
+            "name": "get_write_config",
+            "description": "Current write-as-user policy: {enabled, dry_run, allowlist, block_broadcast, rate_per_min}. Writes are off by default.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": read_only()
+        },
+        {
+            "name": "list_outbound_actions",
+            "description": "Audit log of outbound write attempts (proposed/dry_run/sent/blocked), newest first.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "limit": { "type": "integer", "default": 50, "description": "1-1000" } }
+            },
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
+        },
+        {
+            "name": "preview_write",
+            "description": "Run a proposed write through the safety gate and return the policy Decision {allow, dry_run, status, reason}. Records an audit row; sends nothing. Use this to check whether a write would be permitted before any send tool exists.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "action": { "type": "string", "description": "e.g. send_message (default)" },
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "text": { "type": "string", "description": "proposed message text" }
+                }
+            }
         }
     ])
 }
@@ -387,6 +415,27 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             Ok(pong) => Ok(json!({ "connected": true, "pong": pong })),
             Err(e) => Ok(json!({ "connected": false, "error": e.to_string() })),
         },
+
+        // Write-as-user safety (#22).
+        "get_write_config" => Ok(json!(db::get_write_config(db).await?)),
+
+        "list_outbound_actions" => {
+            let limit = i("limit").unwrap_or(50).clamp(1, 1000);
+            Ok(envelope(db::list_outbound(db, limit).await?, None))
+        }
+
+        // Run a proposed write through the safety gate (records an audit row); returns the policy
+        // Decision {allow, dry_run, status, reason}. No message is sent. Seam for #23/#24.
+        "preview_write" => {
+            let action = s("action").unwrap_or_else(|| "send_message".into());
+            let channel = s("channel").unwrap_or_default();
+            let text = s("text").unwrap_or_default();
+            control::call(
+                "write_preflight",
+                json!({ "action": action, "channel": channel, "text": text }),
+            )
+            .await
+        }
 
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
     }

@@ -7,7 +7,8 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::{
-    Alert, AlertRule, Channel, ChannelSummary, Message, ReactedMessage, ThreadInfo, UserCount,
+    Alert, AlertRule, Channel, ChannelSummary, Message, OutboundAction, ReactedMessage, ThreadInfo,
+    UserCount, WriteConfig,
 };
 
 pub type Db = Pool<Sqlite>;
@@ -57,10 +58,16 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         .await?;
 
     // sqlx's sqlite driver executes one statement per call, so split the schema on ';'.
-    for stmt in include_str!("../migrations/0001_init.sql").split(';') {
-        let s = stmt.trim();
-        if !s.is_empty() {
-            sqlx::query(s).execute(&pool).await?;
+    // Plain-DDL migrations (no trigger bodies) load through this loop.
+    for sql in [
+        include_str!("../migrations/0001_init.sql"),
+        include_str!("../migrations/0003_write.sql"),
+    ] {
+        for stmt in sql.split(';') {
+            let s = stmt.trim();
+            if !s.is_empty() {
+                sqlx::query(s).execute(&pool).await?;
+            }
         }
     }
     ensure_fts(&pool).await;
@@ -489,6 +496,77 @@ pub async fn mentions(db: &Db, needle: &str, page: &Page) -> Result<Vec<Message>
     .bind(page.since.unwrap_or(0))
     .bind(&page.cursor)
     .bind(page.limit)
+    .fetch_all(db)
+    .await?)
+}
+
+// ---- write-as-user safety (#22) ----
+
+/// Load the write policy from `settings`, or defaults if unset/corrupt.
+pub async fn get_write_config(db: &Db) -> Result<WriteConfig> {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'write_config'")
+            .fetch_optional(db)
+            .await?;
+    Ok(raw
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
+/// Persist the write policy.
+pub async fn set_write_config(db: &Db, cfg: &WriteConfig) -> Result<()> {
+    let value = serde_json::to_string(cfg)?;
+    sqlx::query(
+        "INSERT INTO settings (key, value) VALUES ('write_config', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(value)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Count non-blocked write attempts in the trailing `window_secs` (for rate limiting).
+pub async fn count_recent_writes(db: &Db, window_secs: i64) -> Result<i64> {
+    Ok(sqlx::query_scalar(
+        "SELECT COUNT(*) FROM outbound_actions
+         WHERE status <> 'blocked' AND created_at >= strftime('%s','now') - ?1",
+    )
+    .bind(window_secs)
+    .fetch_one(db)
+    .await?)
+}
+
+/// Record an outbound write attempt in the audit log.
+pub async fn record_outbound(
+    db: &Db,
+    action: &str,
+    channel: Option<&str>,
+    text: Option<&str>,
+    status: &str,
+    reason: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO outbound_actions (action, channel, text, status, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(action)
+    .bind(channel)
+    .bind(text)
+    .bind(status)
+    .bind(reason)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Recent audit-log entries, newest first.
+pub async fn list_outbound(db: &Db, limit: i64) -> Result<Vec<OutboundAction>> {
+    Ok(sqlx::query_as::<_, OutboundAction>(
+        "SELECT id, action, channel, text, status, reason, created_at
+         FROM outbound_actions ORDER BY created_at DESC, id DESC LIMIT ?1",
+    )
+    .bind(limit)
     .fetch_all(db)
     .await?)
 }

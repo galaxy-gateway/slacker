@@ -29,6 +29,19 @@
     </section>
 
     <section>
+      <h2>Write policy <span class="danger">⚠</span></h2>
+      <label class="ck"><input type="checkbox" id="w-enabled" /> Enable writes (off = read-only)</label>
+      <label class="ck"><input type="checkbox" id="w-dryrun" checked /> Dry-run (compute, don't send)</label>
+      <label class="ck"><input type="checkbox" id="w-broadcast" checked /> Block @channel/@here/@everyone</label>
+      <label class="fld">Allowlist (channels, comma — empty = all)
+        <input type="text" id="w-allow" placeholder="general, C012ABC" />
+      </label>
+      <label class="fld">Rate limit / min
+        <input type="number" id="w-rate" min="0" value="10" />
+      </label>
+    </section>
+
+    <section>
       <h2>Alert rules</h2>
       <form id="rule-form">
         <select id="rule-kind">

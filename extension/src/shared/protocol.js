@@ -16,6 +16,7 @@ const SLACKER_PROTOCOL = {
   THREAD: "thread",
   REACTION: "reaction",
   SET_RULES: "set_rules",
+  SET_WRITE_CONFIG: "set_write_config",
   PING: "ping",
 
   // daemon -> extension

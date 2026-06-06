@@ -22,6 +22,8 @@ pub enum Inbound {
     Ping,
     /// Reply to a daemon-issued `command` (#9).
     CommandResult(CommandResult),
+    /// Update the write-as-user policy from the popup (#22).
+    SetWriteConfig(crate::models::WriteConfig),
 }
 
 /// Result of a relayed command, keyed by the daemon-assigned `id`.

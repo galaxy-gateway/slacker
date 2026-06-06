@@ -87,8 +87,14 @@ Or add to your client's MCP config (stdio transport):
 Then in the agent (all read-only, results are `{items, count, next_cursor}`):
 `list_channels`, `get_channel_history`, `get_thread`, `search_messages` (FTS5),
 `list_threads`, `get_channel_summary`, `get_user_activity`, `get_mentions`, `get_reactions`,
-`list_alerts`, `get_recent_activity`, `get_extension_status`. Paginated tools accept `limit` +
-`cursor` (pass the prior response's `next_cursor`) and `before`/`after`/`since` bounds.
+`list_alerts`, `get_recent_activity`, `get_extension_status`, `get_write_config`,
+`list_outbound_actions`, `preview_write`. Paginated tools accept `limit` + `cursor` (pass the prior
+response's `next_cursor`) and `before`/`after`/`since` bounds.
+
+**Write-as-user is gated and off by default (#22).** No send tools exist yet; `preview_write` runs a
+proposed write through the safety policy (default-deny, dry-run, broadcast block, channel allowlist,
+rate limit) and logs it to `outbound_actions` without sending. Configure the policy in the popup's
+**Write policy** section.
 
 ## Verify end-to-end
 

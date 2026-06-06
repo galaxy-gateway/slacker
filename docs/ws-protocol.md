@@ -51,6 +51,12 @@ Replace the daemon's alert rule set (sent on connect and on popup edits).
 ```
 Rule `kind`: `keyword` | `regex` | `mention` | `channel` | `reaction`.
 
+### `set_write_config` (#22)
+Update the write-as-user policy from the popup. Daemon persists it and replies `ack`.
+```json
+{ "type": "set_write_config", "data": { "enabled": false, "dry_run": true, "allowlist": [], "block_broadcast": true, "rate_per_min": 10 } }
+```
+
 ### `ping`
 Keepalive. Daemon replies `pong`.
 

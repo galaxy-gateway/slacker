@@ -45,6 +45,8 @@ Put these in `~/.sqliterc` to make them the default.
 | `alert_rules` | `kind`, `pattern`, `channel_filter`, `enabled` | `kind` ∈ keyword/regex/mention/channel/reaction |
 | `alerts` | `rule_id`, `channel_id`, `ts`, `summary`, `matched_at`, `acknowledged` | `matched_at` = unix epoch seconds |
 | `messages_fts` | `text` (FTS5 virtual table) | full-text index over `messages.text`, kept in sync by triggers; query with `MATCH`. Falls back to `LIKE` if FTS5 is unavailable |
+| `settings` | `key`, `value` | key/value; `write_config` holds the write policy as JSON (#22) |
+| `outbound_actions` | `action`, `channel`, `text`, `status`, `reason`, `created_at` | append-only audit log of write attempts (proposed/dry_run/sent/blocked) |
 
 ### Timestamp notes
 

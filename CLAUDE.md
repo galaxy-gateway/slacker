@@ -12,6 +12,8 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   commit message in a code block for the user to edit and commit manually.
 - Include the new version in the subject (e.g. `(v0.2.0)`) and reference the relevant issues
   (`Closes #N`) in the body.
+- NEVER include double quotes (`"`) or escape characters in the commit message. Rephrase to avoid
+  quoting; refer to code/identifiers in plain text or with backticks, never `"..."`.
 
 ## Commands
 `make` (self-documenting — `make help` lists all targets). Run from repo root.
@@ -50,8 +52,14 @@ an always-on listener. So:
 
 Shared lib (`server/src/`): `db.rs` (sqlx pool, WAL, migrations, all queries), `models.rs` (DB rows
 + wire structs), `protocol.rs` (WS frame enums — the extension contract), `alerts.rs` (rule engine:
-keyword/regex/mention/channel/reaction), `control.rs` (Unix control socket). DB path
-`~/.local/share/slacker/slacker.db` (`SLACKER_DB`).
+keyword/regex/mention/channel/reaction), `control.rs` (Unix control socket), `safety.rs`
+(write-as-user policy). DB path `~/.local/share/slacker/slacker.db` (`SLACKER_DB`).
+
+**Write safety (#22):** writes are default-deny. Every outbound write must pass
+`safety::evaluate` (enabled / dry-run / broadcast-block / channel allowlist / rate limit) via the
+daemon's `write_preflight`, which records the outcome in `outbound_actions`. Policy lives in
+`settings.write_config`, set from the popup. `preview_write` (MCP) runs the gate without sending;
+real send tools (#23/#24) are not built yet and must route through the same gate.
 
 **Live command relay (#9/#10):** reads go direct-to-SQLite, but live/write actions go
 MCP →(`control.sock`)→ daemon →(WS `command`/`command_result`)→ extension. The daemon's per-WS

@@ -14,6 +14,8 @@ use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
+use serde_json::{json, Value};
+
 use slacker::alerts::{self, Event, EventKind};
 use slacker::control;
 use slacker::db::{self, Db};
@@ -21,6 +23,10 @@ use slacker::models::AlertRule;
 use slacker::protocol::{
     AckData, AlertPush, Command, CommandResult, Inbound, Outbound, PROTOCOL_VERSION,
 };
+use slacker::safety;
+
+/// Rate-limit window for write policy (#22).
+const RATE_WINDOW_SECS: i64 = 60;
 
 /// How long a relayed command waits for the extension before giving up.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
@@ -72,6 +78,39 @@ impl State {
             }
         }
     }
+
+    /// Run the write-as-user safety gate (#22) for a proposed action and record it in the audit
+    /// log. Returns the policy Decision. Does NOT send anything — write tools (#23/#24) call this
+    /// first, then relay to the extension only when `allow && !dry_run`.
+    async fn write_preflight(&self, args: Value) -> Result<Value> {
+        let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        let channel = args.get("channel").and_then(|v| v.as_str()).unwrap_or("");
+        let text = args.get("text").and_then(|v| v.as_str()).unwrap_or("");
+        if action.is_empty() {
+            return Err(anyhow!("write_preflight requires an 'action'"));
+        }
+
+        let cfg = db::get_write_config(&self.db).await?;
+        let recent = db::count_recent_writes(&self.db, RATE_WINDOW_SECS).await?;
+        let decision = safety::evaluate(channel, text, &cfg, recent);
+
+        db::record_outbound(
+            &self.db,
+            action,
+            Some(channel),
+            Some(text),
+            decision.status,
+            &decision.reason,
+        )
+        .await?;
+
+        Ok(json!({
+            "allow": decision.allow,
+            "dry_run": decision.dry_run,
+            "status": decision.status,
+            "reason": decision.reason,
+        }))
+    }
 }
 
 #[tokio::main]
@@ -100,8 +139,14 @@ async fn main() -> Result<()> {
         let st = state.clone();
         let handler: control::Handler = Arc::new(move |action, args| {
             let st = st.clone();
-            let fut: BoxFuture<'static, Result<serde_json::Value>> =
-                Box::pin(async move { st.dispatch_command(&action, args).await });
+            let fut: BoxFuture<'static, Result<Value>> = Box::pin(async move {
+                match action.as_str() {
+                    // Safety gate (#22) — server-side, never touches the extension.
+                    "write_preflight" => st.write_preflight(args).await,
+                    // Everything else relays to the extension (#9).
+                    _ => st.dispatch_command(&action, args).await,
+                }
+            });
             fut
         });
         let sock = control::control_path();
@@ -210,6 +255,20 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             let reloaded = db::load_rules(&state.db).await.unwrap_or_default();
             *state.rules.write().await = reloaded;
             tracing::info!(count = s.rules.len(), "rules updated");
+            vec![Outbound::Ack(AckData {
+                protocol_version: PROTOCOL_VERSION,
+            })]
+        }
+
+        Inbound::SetWriteConfig(cfg) => {
+            if let Err(e) = db::set_write_config(&state.db, &cfg).await {
+                tracing::warn!(error = %e, "set_write_config failed");
+            }
+            tracing::info!(
+                enabled = cfg.enabled,
+                dry_run = cfg.dry_run,
+                "write policy updated"
+            );
             vec![Outbound::Ack(AckData {
                 protocol_version: PROTOCOL_VERSION,
             })]

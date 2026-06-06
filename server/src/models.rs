@@ -98,3 +98,51 @@ pub struct ReactedMessage {
     pub text: String,
     pub total_reactions: i64,
 }
+
+/// Write-as-user policy (#22). Defaults are deliberately safe: writes off, dry-run on,
+/// broadcasts blocked. Persisted as JSON in `settings['write_config']`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WriteConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_true")]
+    pub dry_run: bool,
+    /// Channel ids/names writes are allowed in. Empty = any channel (once `enabled`).
+    #[serde(default)]
+    pub allowlist: Vec<String>,
+    #[serde(default = "default_true")]
+    pub block_broadcast: bool,
+    #[serde(default = "default_rate")]
+    pub rate_per_min: i64,
+}
+
+impl Default for WriteConfig {
+    fn default() -> Self {
+        WriteConfig {
+            enabled: false,
+            dry_run: true,
+            allowlist: Vec::new(),
+            block_broadcast: true,
+            rate_per_min: default_rate(),
+        }
+    }
+}
+
+fn default_true() -> bool {
+    true
+}
+fn default_rate() -> i64 {
+    10
+}
+
+/// One row of the outbound write audit log (#22).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct OutboundAction {
+    pub id: i64,
+    pub action: String,
+    pub channel: Option<String>,
+    pub text: Option<String>,
+    pub status: String,
+    pub reason: String,
+    pub created_at: i64,
+}

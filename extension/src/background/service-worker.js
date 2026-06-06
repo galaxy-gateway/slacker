@@ -143,6 +143,10 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     chrome.storage.local.set({ slackerRules: rules });
     enqueue({ type: P.SET_RULES, data: { rules } });
   }
+  if (payload && payload.cmd === "setWriteConfig") {
+    chrome.storage.local.set({ slackerWriteConfig: payload.config });
+    enqueue({ type: P.SET_WRITE_CONFIG, data: payload.config });
+  }
   if (payload && payload.cmd === "selectorHealth") {
     const broken = payload.state === "broken";
     chrome.storage.local.set({ slackerSelectorBroken: broken });

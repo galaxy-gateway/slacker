@@ -6,6 +6,7 @@ pub mod control;
 pub mod db;
 pub mod models;
 pub mod protocol;
+pub mod safety;
 
 use std::path::PathBuf;
 

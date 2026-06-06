@@ -110,6 +110,44 @@ function refreshBackfill() {
   });
 }
 
+// --- Write policy (#22) ---
+const wEnabled = document.getElementById("w-enabled");
+const wDryrun = document.getElementById("w-dryrun");
+const wBroadcast = document.getElementById("w-broadcast");
+const wAllow = document.getElementById("w-allow");
+const wRate = document.getElementById("w-rate");
+
+function readWriteConfig() {
+  return {
+    enabled: wEnabled.checked,
+    dry_run: wDryrun.checked,
+    block_broadcast: wBroadcast.checked,
+    allowlist: wAllow.value
+      .split(",")
+      .map((s) => s.trim())
+      .filter(Boolean),
+    rate_per_min: parseInt(wRate.value, 10) || 0,
+  };
+}
+
+function pushWriteConfig() {
+  chrome.runtime.sendMessage({ cmd: "setWriteConfig", config: readWriteConfig() });
+}
+
+[wEnabled, wDryrun, wBroadcast, wAllow, wRate].forEach((el) =>
+  el.addEventListener("change", pushWriteConfig)
+);
+
+chrome.storage.local.get(["slackerWriteConfig"], (r) => {
+  const c = r.slackerWriteConfig;
+  if (!c) return;
+  wEnabled.checked = !!c.enabled;
+  wDryrun.checked = c.dry_run !== false;
+  wBroadcast.checked = c.block_broadcast !== false;
+  wAllow.value = (c.allowlist || []).join(", ");
+  wRate.value = c.rate_per_min ?? 10;
+});
+
 refreshStatus();
 refreshBackfill();
 setInterval(() => {
