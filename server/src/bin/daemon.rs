@@ -423,7 +423,11 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                 text: &m.text,
                 kind: EventKind::Message,
             };
-            fire_alerts(state, &event).await
+            let pushes = fire_alerts(state, &event).await;
+            if !pushes.is_empty() {
+                auto_follow(state, &m.channel_id, thread_root(m.thread_ts.as_deref(), &m.ts)).await;
+            }
+            pushes
         }
 
         Inbound::Thread(t) => {
@@ -458,6 +462,10 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             db::refresh_thread(&state.db, &t.channel_id, &t.thread_ts)
                 .await
                 .ok();
+            // Auto-follow if any reply tripped an alert (#31).
+            if !pushes.is_empty() {
+                auto_follow(state, &t.channel_id, &t.thread_ts).await;
+            }
             pushes
         }
 
@@ -474,9 +482,28 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                 text: &text,
                 kind: EventKind::Reaction,
             };
-            fire_alerts(state, &event).await
+            let pushes = fire_alerts(state, &event).await;
+            if !pushes.is_empty() {
+                auto_follow(state, &r.channel_id, &r.ts).await;
+            }
+            pushes
         }
     }
+}
+
+/// Root id of the thread an event belongs to: the thread root for a reply, else the message itself
+/// (a top-level message is the root of any thread that later forms under it).
+fn thread_root<'a>(thread_ts: Option<&'a str>, ts: &'a str) -> &'a str {
+    thread_ts.unwrap_or(ts)
+}
+
+/// Auto-follow (#31): subscribe a thread and ensure it has a registry row. Called when an alert
+/// fires so the thread becomes part of the re-scrape work-list (#32).
+async fn auto_follow(state: &Arc<State>, channel_id: &str, root_ts: &str) {
+    db::set_thread_subscribed(&state.db, channel_id, root_ts, true)
+        .await
+        .ok();
+    db::refresh_thread(&state.db, channel_id, root_ts).await.ok();
 }
 
 /// Evaluate rules for an event, persist any matches, and return alert pushes.
@@ -497,4 +524,17 @@ async fn fire_alerts(state: &Arc<State>, event: &Event<'_>) -> Vec<Outbound> {
         }));
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::thread_root;
+
+    #[test]
+    fn root_is_thread_ts_for_replies_else_self() {
+        // A reply carries the root in thread_ts.
+        assert_eq!(thread_root(Some("100.1"), "100.9"), "100.1");
+        // A top-level message is its own thread root.
+        assert_eq!(thread_root(None, "100.9"), "100.9");
+    }
 }

@@ -55,10 +55,12 @@ the same relay.
   `(channel_id, root_ts, reply_count, last_ts, participants, root_text, subscribed, first_seen,
   last_updated)`, not just messages sharing a `thread_ts`. The daemon calls `db::refresh_thread`
   whenever a thread frame or a channel message carrying a `thread_ts` lands, recomputing the rollup
-  from the authoritative `messages` table so it stays correct under partial scrapes. `subscribed`
-  is the work-list for auto-follow / headless re-scrape (#31/#32); `first_seen`/`last_updated` back
-  new-since-seen state (#33). The legacy ad-hoc `list_threads` (#13) still derives threads by
-  grouping messages — #33 migrates the MCP reads onto the registry.
+  from the authoritative `messages` table so it stays correct under partial scrapes. When an alert
+  fires on a message/reply/reaction the daemon auto-follows its thread (#31) — `auto_follow`
+  subscribes the root (`thread_root` resolves reply→`thread_ts`, top-level→`ts`). `subscribed` is
+  the re-scrape work-list (`db::subscribed_threads`) for headless capture (#32);
+  `first_seen`/`last_updated` back new-since-seen state (#33). The legacy ad-hoc `list_threads`
+  (#13) still derives threads by grouping messages — #33 migrates the MCP reads onto the registry.
 
 ## Components & contracts
 
