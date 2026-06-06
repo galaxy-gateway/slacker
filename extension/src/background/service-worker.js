@@ -11,6 +11,7 @@ let backoff = 1000; // ms, grows to a cap
 const MAX_BACKOFF = 30000;
 const queue = []; // outbound payloads buffered while disconnected
 let rules = []; // alert rules, mirrored from chrome.storage
+let writeConfig = null; // write-as-user policy, mirrored from chrome.storage
 
 function isOpen() {
   return ws && ws.readyState === WebSocket.OPEN;
@@ -41,6 +42,9 @@ function connect() {
     backoff = 1000;
     // Push current rules so the daemon evaluates alerts our way.
     enqueue({ type: P.SET_RULES, data: { rules } });
+    // Re-push write policy: the daemon's copy resets across our restarts, so it
+    // must be re-applied on every (re)connect or writes silently stay disabled.
+    if (writeConfig) enqueue({ type: P.SET_WRITE_CONFIG, data: writeConfig });
     flush();
     setStatus("connected");
   };
@@ -144,6 +148,7 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     enqueue({ type: P.SET_RULES, data: { rules } });
   }
   if (payload && payload.cmd === "setWriteConfig") {
+    writeConfig = payload.config;
     chrome.storage.local.set({ slackerWriteConfig: payload.config });
     enqueue({ type: P.SET_WRITE_CONFIG, data: payload.config });
   }
@@ -167,9 +172,10 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     } catch {}
 });
 
-// Load persisted rules then connect on startup/install.
-chrome.storage.local.get(["slackerRules"], (r) => {
+// Load persisted rules + write policy then connect on startup/install.
+chrome.storage.local.get(["slackerRules", "slackerWriteConfig"], (r) => {
   rules = r.slackerRules || [];
+  writeConfig = r.slackerWriteConfig || null;
   connect();
 });
 chrome.runtime.onStartup.addListener(connect);

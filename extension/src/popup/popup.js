@@ -131,7 +131,11 @@ function readWriteConfig() {
 }
 
 function pushWriteConfig() {
-  chrome.runtime.sendMessage({ cmd: "setWriteConfig", config: readWriteConfig() });
+  const config = readWriteConfig();
+  // Persist locally too: if the service worker was idle-killed the message may
+  // land nowhere, but the checkbox state must still survive a popup reopen.
+  chrome.storage.local.set({ slackerWriteConfig: config });
+  chrome.runtime.sendMessage({ cmd: "setWriteConfig", config });
 }
 
 [wEnabled, wDryrun, wBroadcast, wAllow, wRate].forEach((el) =>

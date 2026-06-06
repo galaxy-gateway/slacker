@@ -64,6 +64,21 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
   send silently fails, the selectors in `content/actions.js` / `selectors.js` likely need updating
   for the current Slack UI. `add_reaction`/`mark_read` are best-effort.
 
+## Write policy keeps resetting / daemon stays `enabled: false`
+
+- Symptom: toggle the Write-policy checkboxes in the popup, reopen, and they snap back to defaults
+  (enable off, dry-run on, block on); `get_write_config` still reports `enabled: false` even though
+  you changed it.
+- Cause (fixed v0.8.1): the popup only messaged the service worker and never persisted to
+  `chrome.storage` itself, and the worker re-pushed only **rules** (not write policy) on reconnect.
+  Since MV3 idle-kills the worker ~30s, a successful toggle was lost on the next recycle and the
+  daemon never re-received it.
+- Fix: popup now `chrome.storage.local.set({ slackerWriteConfig })` on every change; the worker
+  loads `slackerWriteConfig` on startup and re-enqueues `SET_WRITE_CONFIG` on every (re)connect.
+- If still stuck: confirm the extension is actually connected (`get_extension_status` →
+  `connected: true`). A dead socket means no policy reaches the daemon regardless of the checkboxes.
+  Reload the unpacked extension after updating so the new service worker is loaded.
+
 ## Duplicate or stale messages
 
 - Dedupe is `UNIQUE(channel_id, ts)`; re-scrapes upsert (refresh text/reactions). A message edited in
