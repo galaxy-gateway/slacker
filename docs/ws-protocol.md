@@ -54,8 +54,12 @@ Rule `kind`: `keyword` | `regex` | `mention` | `channel` | `reaction`.
 ### `set_write_config` (#22)
 Update the write-as-user policy from the popup. Daemon persists it and replies `ack`.
 ```json
-{ "type": "set_write_config", "data": { "enabled": false, "dry_run": true, "allowlist": [], "block_broadcast": true, "rate_per_min": 10 } }
+{ "type": "set_write_config", "data": { "enabled": false, "dry_run": true, "allowlist": [], "block_broadcast": true, "rate_per_min": 10, "skip_confirm": false } }
 ```
+`skip_confirm` (default `false`): when `true`, the daemon stamps each relayed write with
+`skip_confirm` and the content script bypasses the in-page confirm dialog. Confirm-required writes
+get a longer relay budget (the human has to click), so a slow confirm is no longer mis-logged as
+`failed`.
 
 ### `ping`
 Keepalive. Daemon replies `pong`.

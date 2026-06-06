@@ -114,6 +114,10 @@ pub struct WriteConfig {
     pub block_broadcast: bool,
     #[serde(default = "default_rate")]
     pub rate_per_min: i64,
+    /// Skip the in-page confirm dialog before each write. Off by default: the confirm is the
+    /// last human checkpoint. When on, gated writes execute immediately (fast, no relay timeout).
+    #[serde(default)]
+    pub skip_confirm: bool,
 }
 
 impl Default for WriteConfig {
@@ -124,6 +128,7 @@ impl Default for WriteConfig {
             allowlist: Vec::new(),
             block_broadcast: true,
             rate_per_min: default_rate(),
+            skip_confirm: false,
         }
     }
 }

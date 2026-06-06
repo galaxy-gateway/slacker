@@ -31,6 +31,11 @@ const RATE_WINDOW_SECS: i64 = 60;
 /// How long a relayed command waits for the extension before giving up.
 const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 
+/// Longer budget for writes that require the in-page confirm: a human has to click, which can
+/// easily exceed the 15s DOM-op budget. Without this, a slow confirm trips a spurious timeout and
+/// the audit log records `failed` even though the message later sends.
+const CONFIRM_TIMEOUT: Duration = Duration::from_secs(180);
+
 struct State {
     db: Db,
     rules: RwLock<Vec<AlertRule>>,
@@ -50,6 +55,18 @@ impl State {
         action: &str,
         args: serde_json::Value,
     ) -> Result<serde_json::Value> {
+        self.dispatch_command_timeout(action, args, COMMAND_TIMEOUT)
+            .await
+    }
+
+    /// Relay an action with an explicit timeout. Writes that require an in-page confirm use a
+    /// longer budget (a human has to click) so a slow confirm is not mis-recorded as a failure.
+    async fn dispatch_command_timeout(
+        &self,
+        action: &str,
+        args: serde_json::Value,
+        budget: Duration,
+    ) -> Result<serde_json::Value> {
         let tx = self
             .ext_tx
             .lock()
@@ -67,7 +84,7 @@ impl State {
         }))
         .map_err(|_| anyhow!("extension disconnected"))?;
 
-        match timeout(COMMAND_TIMEOUT, orx).await {
+        match timeout(budget, orx).await {
             Ok(Ok(res)) if res.ok => Ok(res.data.unwrap_or(serde_json::Value::Null)),
             Ok(Ok(res)) => Err(anyhow!(res
                 .error
@@ -109,7 +126,7 @@ impl State {
 
     /// Gate, then relay an actual write to the extension (#23/#24). The gate is authoritative here,
     /// so MCP cannot bypass it. Every outcome is recorded in the audit log.
-    async fn execute_write(&self, args: Value) -> Result<Value> {
+    async fn execute_write(&self, mut args: Value) -> Result<Value> {
         let (action, channel, text) = write_args(&args)?;
         let decision = self.evaluate_write(&channel, &text).await?;
 
@@ -143,8 +160,24 @@ impl State {
             }));
         }
 
-        // Allowed and live: relay to the extension's content script.
-        match self.dispatch_command(&action, args.clone()).await {
+        // Allowed and live: relay to the extension's content script. Tell it whether to skip the
+        // in-page confirm (server-authoritative), and give a human-paced budget when it won't.
+        let skip_confirm = db::get_write_config(&self.db)
+            .await
+            .map(|c| c.skip_confirm)
+            .unwrap_or(false);
+        if let Value::Object(map) = &mut args {
+            map.insert("skip_confirm".into(), Value::Bool(skip_confirm));
+        }
+        let budget = if skip_confirm {
+            COMMAND_TIMEOUT
+        } else {
+            CONFIRM_TIMEOUT
+        };
+        match self
+            .dispatch_command_timeout(&action, args.clone(), budget)
+            .await
+        {
             Ok(result) => {
                 db::record_outbound(
                     &self.db,

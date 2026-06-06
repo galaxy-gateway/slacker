@@ -94,6 +94,27 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
   `connected: true`). A dead socket means no policy reaches the daemon regardless of the checkboxes.
   Reload the unpacked extension after updating so the new service worker is loaded.
 
+## Write times out / audit logs `failed` but the message actually sent
+
+- Symptom: `send_message` returns `command 'send_message' timed out` (or earlier
+  `Receiving end does not exist`), `list_outbound_actions` shows the row as `failed`, yet the
+  message is visible in Slack. You clicked the in-page confirm **after** the error appeared.
+- Cause (fixed v0.9.0): the in-page confirm is a native blocking `confirm()`. The content script
+  cannot reply to the daemon until you click, but the daemon's relay timeout was a flat 15s — meant
+  for fast DOM ops, not a human decision. A confirm slower than 15s tripped the timeout: the daemon
+  removed the pending entry, recorded `failed`, and then dropped the real `command_result` when it
+  finally arrived. The DOM action still ran on OK, so the message sent — a false-negative audit.
+- Fix:
+  - Confirm-required writes now get a longer relay budget (`CONFIRM_TIMEOUT`, 180s) so a normal
+    human confirm completes inside the window and the true outcome is recorded.
+  - New write-policy setting **Skip in-page confirm** (`skip_confirm`). When on, the daemon stamps
+    the relayed write and the content script skips `confirm()` entirely, so the DOM action runs in
+    well under a second — no timeout, accurate audit. The gate is still authoritative; this only
+    removes the last in-page checkpoint.
+- `Receiving end does not exist` specifically means the service worker reached the tab but no content
+  script was listening — the extension was reloaded after the Slack page loaded. Reload the Slack
+  tab to re-inject the content script.
+
 ## Duplicate or stale messages
 
 - Dedupe is `UNIQUE(channel_id, ts)`; re-scrapes upsert (refresh text/reactions). A message edited in

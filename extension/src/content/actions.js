@@ -10,6 +10,9 @@
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function confirmAction(action, a) {
+    // Server-authoritative bypass (#22): the daemon sets skip_confirm from the write policy.
+    // When on, the gate already approved this write, so we skip the last in-page checkpoint.
+    if (a.skip_confirm) return true;
     const c = a.channel || "this channel";
     switch (action) {
       case "send_message":

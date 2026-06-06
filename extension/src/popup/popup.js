@@ -128,6 +128,7 @@ function refreshBackfill() {
 const wEnabled = document.getElementById("w-enabled");
 const wDryrun = document.getElementById("w-dryrun");
 const wBroadcast = document.getElementById("w-broadcast");
+const wSkipConfirm = document.getElementById("w-skipconfirm");
 const wAllow = document.getElementById("w-allow");
 const wRate = document.getElementById("w-rate");
 
@@ -136,6 +137,7 @@ function readWriteConfig() {
     enabled: wEnabled.checked,
     dry_run: wDryrun.checked,
     block_broadcast: wBroadcast.checked,
+    skip_confirm: wSkipConfirm.checked,
     allowlist: wAllow.value
       .split(",")
       .map((s) => s.trim())
@@ -152,7 +154,7 @@ function pushWriteConfig() {
   chrome.runtime.sendMessage({ cmd: "setWriteConfig", config });
 }
 
-[wEnabled, wDryrun, wBroadcast, wAllow, wRate].forEach((el) =>
+[wEnabled, wDryrun, wBroadcast, wSkipConfirm, wAllow, wRate].forEach((el) =>
   el.addEventListener("change", pushWriteConfig)
 );
 
@@ -162,6 +164,7 @@ chrome.storage.local.get(["slackerWriteConfig"], (r) => {
   wEnabled.checked = !!c.enabled;
   wDryrun.checked = c.dry_run !== false;
   wBroadcast.checked = c.block_broadcast !== false;
+  wSkipConfirm.checked = !!c.skip_confirm;
   wAllow.value = (c.allowlist || []).join(", ");
   wRate.value = c.rate_per_min ?? 10;
 });
