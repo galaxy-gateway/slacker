@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 
 /// Wire-contract version. Bump when a frame's shape changes incompatibly. The extension sends its
 /// version in `hello`; the daemon replies with its own in `ack` and warns on mismatch (#46).
-pub const PROTOCOL_VERSION: u32 = 1;
+/// v2 (#9): adds the `command` / `command_result` relay frames.
+pub const PROTOCOL_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -19,6 +20,20 @@ pub enum Inbound {
     Reaction(IngestReaction),
     SetRules(SetRules),
     Ping,
+    /// Reply to a daemon-issued `command` (#9).
+    CommandResult(CommandResult),
+}
+
+/// Result of a relayed command, keyed by the daemon-assigned `id`.
+#[derive(Debug, Clone, Deserialize)]
+pub struct CommandResult {
+    pub id: u64,
+    #[serde(default)]
+    pub ok: bool,
+    #[serde(default)]
+    pub data: Option<serde_json::Value>,
+    #[serde(default)]
+    pub error: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -108,6 +123,15 @@ pub enum Outbound {
     Ack(AckData),
     Pong,
     Alert(AlertPush),
+    /// Ask the extension to perform an action and reply with a `command_result` (#9).
+    Command(Command),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct Command {
+    pub id: u64,
+    pub action: String,
+    pub args: serde_json::Value,
 }
 
 #[derive(Debug, Clone, Serialize)]

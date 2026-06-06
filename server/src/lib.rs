@@ -2,6 +2,7 @@
 //! Used by both the `slacker-daemon` (writer) and `slacker-mcp` (reader) binaries.
 
 pub mod alerts;
+pub mod control;
 pub mod db;
 pub mod models;
 pub mod protocol;

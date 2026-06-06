@@ -50,7 +50,13 @@ an always-on listener. So:
 
 Shared lib (`server/src/`): `db.rs` (sqlx pool, WAL, migrations, all queries), `models.rs` (DB rows
 + wire structs), `protocol.rs` (WS frame enums — the extension contract), `alerts.rs` (rule engine:
-keyword/regex/mention/channel/reaction). DB path `~/.local/share/slacker/slacker.db` (`SLACKER_DB`).
+keyword/regex/mention/channel/reaction), `control.rs` (Unix control socket). DB path
+`~/.local/share/slacker/slacker.db` (`SLACKER_DB`).
+
+**Live command relay (#9/#10):** reads go direct-to-SQLite, but live/write actions go
+MCP →(`control.sock`)→ daemon →(WS `command`/`command_result`)→ extension. The daemon's per-WS
+**writer task** (mpsc) lets it push frames unprompted; a `pending` oneshot map matches results by id
+(15s timeout). `get_extension_status` exercises the chain. Write/scrape tools ride the same path.
 
 **Chrome extension (MV3, `extension/`).** DOM scraping — no Slack tokens/API.
 - `content/scraper.js` — `MutationObserver` on the message list; parses messages/reactions.

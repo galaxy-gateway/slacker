@@ -8,6 +8,7 @@ use anyhow::Result;
 use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use slacker::control;
 use slacker::db::{self, Db};
 
 const PROTOCOL_VERSION: &str = "2024-11-05";
@@ -242,6 +243,12 @@ fn tool_defs() -> Value {
             },
             "outputSchema": list_output_schema(),
             "annotations": read_only()
+        },
+        {
+            "name": "get_extension_status",
+            "description": "Check whether a live Slack browser tab (the extension) is connected to the daemon. Returns {connected, pong|error}. Relayed via the daemon control socket.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": read_only()
         }
     ])
 }
@@ -373,6 +380,13 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
                 None,
             ))
         }
+
+        // Relayed via the daemon control socket -> extension (#9/#10). Reports liveness instead of
+        // erroring when no Slack tab is connected.
+        "get_extension_status" => match control::call("ping", json!({})).await {
+            Ok(pong) => Ok(json!({ "connected": true, "pong": pong })),
+            Err(e) => Ok(json!({ "connected": false, "error": e.to_string() })),
+        },
 
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
     }

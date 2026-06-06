@@ -4,7 +4,8 @@ Transport: WebSocket text frames, one JSON object per frame, shape `{ "type": ..
 Endpoint: `ws://127.0.0.1:8765` (default). Source of truth: `extension/src/shared/protocol.js` and
 `server/src/protocol.rs` — keep this doc in sync with both.
 
-**Protocol version:** current `1` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). The
+**Protocol version:** current `2` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). v2 added
+the `command` / `command_result` relay frames. The
 extension sends `protocol_version` in `hello`; the daemon returns its version in `ack` and logs a
 warning on mismatch, and the extension popup shows a warning. Bump it when a frame shape changes
 incompatibly.
@@ -53,6 +54,12 @@ Rule `kind`: `keyword` | `regex` | `mention` | `channel` | `reaction`.
 ### `ping`
 Keepalive. Daemon replies `pong`.
 
+### `command_result` (v2, #9)
+Reply to a daemon-issued `command`, keyed by the same `id`.
+```json
+{ "type": "command_result", "data": { "id": 1, "ok": true, "data": { "pong": true }, "error": null } }
+```
+
 ## Daemon → extension
 
 ### `ack`
@@ -69,3 +76,11 @@ A rule fired; the SW raises a `chrome.notifications` entry.
 
 ### `pong`
 Reply to `ping`.
+
+### `command` (v2, #9)
+Ask the extension to perform an action and reply with a `command_result`. Issued when `slacker-mcp`
+calls the daemon's control socket (#10). `ping` is answered by the service worker; other actions are
+forwarded to the active Slack tab's content script.
+```json
+{ "type": "command", "data": { "id": 1, "action": "ping", "args": {} } }
+```

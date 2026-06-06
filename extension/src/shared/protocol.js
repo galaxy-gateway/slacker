@@ -6,10 +6,12 @@
 
 const SLACKER_PROTOCOL = {
   // wire-contract version; must match PROTOCOL_VERSION in server/src/protocol.rs (#46)
-  VERSION: 1,
+  // v2 (#9): adds command / command_result relay frames
+  VERSION: 2,
 
   // extension -> daemon
   HELLO: "hello",
+  COMMAND_RESULT: "command_result",
   MESSAGE: "message",
   THREAD: "thread",
   REACTION: "reaction",
@@ -20,6 +22,7 @@ const SLACKER_PROTOCOL = {
   ACK: "ack",
   ALERT: "alert",
   PONG: "pong",
+  COMMAND: "command",
 
   // default daemon endpoint
   WS_URL: "ws://127.0.0.1:8765",

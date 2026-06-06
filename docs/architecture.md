@@ -26,6 +26,22 @@ WebSocket needs an always-on listener. One process can't be both, so:
 They share `~/.local/share/slacker/slacker.db` (override with `SLACKER_DB`). SQLite **WAL** mode
 (`db::open`) allows the concurrent writer + reader without lock contention.
 
+## Live command relay (#9/#10)
+
+Reads go direct-to-SQLite, but **live actions** (scrape-on-demand, write-as-user, file download)
+need the daemon to drive the browser and the per-session MCP process to trigger it. Two hops:
+
+1. **daemon ↔ MCP** — a Unix **control socket** (`control.rs`, default
+   `~/.local/share/slacker/control.sock`, override `SLACKER_CONTROL`). `slacker-mcp` connects as a
+   client (`control::call`) and sends `{action, args}`; the daemon runs it and returns `{ok, data|error}`.
+2. **daemon ↔ extension** — the daemon assigns a `command` an id, pushes it over the WS via a
+   per-connection **writer task** (mpsc-fed, so the daemon can send unprompted), registers a oneshot
+   in a `pending` map, and awaits the matching `command_result` (15s timeout). The service worker
+   answers `ping` directly and forwards other actions to the active Slack tab's content script.
+
+`get_extension_status` (MCP) exercises the whole chain with a `ping`. Future write/scrape tools ride
+the same relay.
+
 ## Lifecycle gotchas
 
 - **MV3 service-worker termination.** The SW is killed after ~30s idle. We mitigate with

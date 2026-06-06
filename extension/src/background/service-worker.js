@@ -61,6 +61,9 @@ function connect() {
         chrome.storage.local.remove("slackerProtocolMismatch");
       }
     }
+    if (msg.type === P.COMMAND) {
+      handleCommand(msg.data || {});
+    }
     if (msg.type === P.ALERT) {
       const a = msg.data || {};
       chrome.notifications.create({
@@ -82,6 +85,36 @@ function connect() {
       ws.close();
     } catch {}
   };
+}
+
+// Handle a daemon-issued command (#9). `ping` is answered here; everything else is forwarded to
+// the active Slack tab's content script (which owns the DOM for scrape/write actions). Always
+// replies with a command_result keyed by the same id.
+async function handleCommand({ id, action, args }) {
+  try {
+    let data;
+    if (action === "ping") {
+      data = { pong: true, ts: Date.now(), version: P.VERSION };
+    } else {
+      data = await forwardToSlackTab(action, args);
+    }
+    enqueue({ type: P.COMMAND_RESULT, data: { id, ok: true, data } });
+  } catch (e) {
+    enqueue({ type: P.COMMAND_RESULT, data: { id, ok: false, error: String(e && e.message ? e.message : e) } });
+  }
+}
+
+function forwardToSlackTab(action, args) {
+  return new Promise((resolve, reject) => {
+    chrome.tabs.query({ url: ["https://app.slack.com/*", "https://*.slack.com/*"] }, (tabs) => {
+      if (!tabs || !tabs.length) return reject(new Error("no Slack tab open"));
+      chrome.tabs.sendMessage(tabs[0].id, { cmd: "command", action, args }, (resp) => {
+        if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
+        if (resp && resp.ok) resolve(resp.data);
+        else reject(new Error((resp && resp.error) || "command not handled by content script"));
+      });
+    });
+  });
 }
 
 function scheduleReconnect() {

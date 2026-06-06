@@ -37,6 +37,7 @@ Environment overrides:
 |-----|---------|---------|
 | `SLACKER_DB` | `~/.local/share/slacker/slacker.db` | SQLite path |
 | `SLACKER_WS_ADDR` | `127.0.0.1:8765` | WS bind address |
+| `SLACKER_CONTROL` | `<db dir>/control.sock` | daemon↔MCP control socket path |
 | `RUST_LOG` | `slacker=info` | log filter |
 
 Run it under launchd/systemd/`tmux` so it stays up. (If you change `SLACKER_WS_ADDR`, also update
@@ -86,8 +87,8 @@ Or add to your client's MCP config (stdio transport):
 Then in the agent (all read-only, results are `{items, count, next_cursor}`):
 `list_channels`, `get_channel_history`, `get_thread`, `search_messages` (FTS5),
 `list_threads`, `get_channel_summary`, `get_user_activity`, `get_mentions`, `get_reactions`,
-`list_alerts`, `get_recent_activity`. Paginated tools accept `limit` + `cursor` (pass the prior
-response's `next_cursor`) and `before`/`after`/`since` bounds.
+`list_alerts`, `get_recent_activity`, `get_extension_status`. Paginated tools accept `limit` +
+`cursor` (pass the prior response's `next_cursor`) and `before`/`after`/`since` bounds.
 
 ## Verify end-to-end
 

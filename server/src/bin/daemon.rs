@@ -1,22 +1,77 @@
 //! slacker-daemon — always-on WebSocket server. Ingests scraped Slack data from the Chrome
 //! extension, persists to SQLite, runs the alert engine, and pushes alerts back to the extension.
 
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 
-use anyhow::Result;
+use anyhow::{anyhow, Result};
+use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
-use tokio::sync::RwLock;
+use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
+use tokio::time::timeout;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use slacker::alerts::{self, Event, EventKind};
+use slacker::control;
 use slacker::db::{self, Db};
 use slacker::models::AlertRule;
-use slacker::protocol::{AckData, AlertPush, Inbound, Outbound, PROTOCOL_VERSION};
+use slacker::protocol::{
+    AckData, AlertPush, Command, CommandResult, Inbound, Outbound, PROTOCOL_VERSION,
+};
+
+/// How long a relayed command waits for the extension before giving up.
+const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 
 struct State {
     db: Db,
     rules: RwLock<Vec<AlertRule>>,
+    /// Outbound channel to the currently-connected extension (last writer wins). None when no
+    /// extension is connected.
+    ext_tx: Mutex<Option<mpsc::UnboundedSender<Outbound>>>,
+    /// In-flight relayed commands awaiting a `command_result`, keyed by command id.
+    pending: Mutex<HashMap<u64, oneshot::Sender<CommandResult>>>,
+    next_id: AtomicU64,
+}
+
+impl State {
+    /// Relay an action to the connected extension and await its result (#9). Errors if no
+    /// extension is connected or the command times out.
+    async fn dispatch_command(
+        &self,
+        action: &str,
+        args: serde_json::Value,
+    ) -> Result<serde_json::Value> {
+        let tx = self
+            .ext_tx
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| anyhow!("no Slack tab connected (open app.slack.com)"))?;
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        let (otx, orx) = oneshot::channel();
+        self.pending.lock().await.insert(id, otx);
+
+        tx.send(Outbound::Command(Command {
+            id,
+            action: action.to_string(),
+            args,
+        }))
+        .map_err(|_| anyhow!("extension disconnected"))?;
+
+        match timeout(COMMAND_TIMEOUT, orx).await {
+            Ok(Ok(res)) if res.ok => Ok(res.data.unwrap_or(serde_json::Value::Null)),
+            Ok(Ok(res)) => Err(anyhow!(res
+                .error
+                .unwrap_or_else(|| "command failed".into()))),
+            _ => {
+                self.pending.lock().await.remove(&id);
+                Err(anyhow!("command '{action}' timed out"))
+            }
+        }
+    }
 }
 
 #[tokio::main]
@@ -35,7 +90,27 @@ async fn main() -> Result<()> {
     let state = Arc::new(State {
         db,
         rules: RwLock::new(rules),
+        ext_tx: Mutex::new(None),
+        pending: Mutex::new(HashMap::new()),
+        next_id: AtomicU64::new(1),
     });
+
+    // Control socket (#10): let slacker-mcp trigger relayed commands.
+    {
+        let st = state.clone();
+        let handler: control::Handler = Arc::new(move |action, args| {
+            let st = st.clone();
+            let fut: BoxFuture<'static, Result<serde_json::Value>> =
+                Box::pin(async move { st.dispatch_command(&action, args).await });
+            fut
+        });
+        let sock = control::control_path();
+        tokio::spawn(async move {
+            if let Err(e) = control::serve(sock, handler).await {
+                tracing::error!(error = %e, "control socket server stopped");
+            }
+        });
+    }
 
     let addr = std::env::var("SLACKER_WS_ADDR").unwrap_or_else(|_| "127.0.0.1:8765".into());
     let listener = TcpListener::bind(&addr).await?;
@@ -54,17 +129,31 @@ async fn main() -> Result<()> {
 
 async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
     let ws = tokio_tungstenite::accept_async(stream).await?;
-    let (mut tx, mut rx) = ws.split();
+    let (mut write, mut rx) = ws.split();
     tracing::info!("extension connected");
+
+    // A writer task drains an mpsc so the daemon can push frames (alerts, commands) to the
+    // extension from anywhere, not just in reply to an inbound frame.
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<Outbound>();
+    let writer = tokio::spawn(async move {
+        while let Some(out) = out_rx.recv().await {
+            match serde_json::to_string(&out) {
+                Ok(json) => {
+                    if write.send(WsMessage::Text(json)).await.is_err() {
+                        break;
+                    }
+                }
+                Err(e) => tracing::warn!(error = %e, "serialize outbound"),
+            }
+        }
+    });
+    *state.ext_tx.lock().await = Some(out_tx.clone());
 
     while let Some(frame) = rx.next().await {
         let frame = frame?;
         let text = match frame {
             WsMessage::Text(t) => t,
-            WsMessage::Ping(p) => {
-                tx.send(WsMessage::Pong(p)).await.ok();
-                continue;
-            }
+            WsMessage::Ping(_) => continue, // tungstenite auto-pongs
             WsMessage::Close(_) => break,
             _ => continue,
         };
@@ -78,10 +167,12 @@ async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
         };
 
         for out in process(&state, inbound).await {
-            let json = serde_json::to_string(&out)?;
-            tx.send(WsMessage::Text(json)).await.ok();
+            out_tx.send(out).ok();
         }
     }
+
+    *state.ext_tx.lock().await = None;
+    writer.abort();
     Ok(())
 }
 
@@ -89,6 +180,14 @@ async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
 async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
     match inbound {
         Inbound::Ping => vec![Outbound::Pong],
+
+        // Resolve a relayed command awaiting this result (#9).
+        Inbound::CommandResult(res) => {
+            if let Some(tx) = state.pending.lock().await.remove(&res.id) {
+                tx.send(res).ok();
+            }
+            vec![]
+        }
 
         Inbound::Hello(h) => {
             if h.protocol_version != PROTOCOL_VERSION {
