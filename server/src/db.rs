@@ -6,7 +6,9 @@ use sqlx::{Pool, Sqlite};
 use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::models::{Alert, AlertRule, Channel, Message};
+use crate::models::{
+    Alert, AlertRule, Channel, ChannelSummary, Message, ReactedMessage, ThreadInfo, UserCount,
+};
 
 pub type Db = Pool<Sqlite>;
 
@@ -373,6 +375,139 @@ pub async fn recent_activity(db: &Db, since: Option<i64>, limit: i64) -> Result<
          FROM messages WHERE ingested_at >= ?1 ORDER BY ingested_at DESC LIMIT ?2",
     )
     .bind(since.unwrap_or(0))
+    .bind(limit)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Threads in a channel (#13), most-recently-active first. Replies share `thread_ts`; the root's
+/// text is pulled via a correlated subquery.
+pub async fn list_threads(db: &Db, channel_id: &str, limit: i64) -> Result<Vec<ThreadInfo>> {
+    Ok(sqlx::query_as::<_, ThreadInfo>(
+        "SELECT thread_ts AS root_ts,
+                COUNT(*) AS reply_count,
+                MAX(ts) AS last_ts,
+                GROUP_CONCAT(DISTINCT user) AS participants,
+                (SELECT text FROM messages r
+                  WHERE r.channel_id = ?1 AND r.ts = m.thread_ts) AS root_text
+         FROM messages m
+         WHERE channel_id = ?1 AND thread_ts IS NOT NULL
+         GROUP BY thread_ts
+         ORDER BY last_ts DESC LIMIT ?2",
+    )
+    .bind(channel_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Structured channel summary (#14): counts, span, threads, top participants.
+pub async fn channel_summary(
+    db: &Db,
+    channel_id: &str,
+    since: Option<i64>,
+) -> Result<ChannelSummary> {
+    let since = since.unwrap_or(0);
+    let (message_count, participant_count, first_ts, last_ts): (
+        i64,
+        i64,
+        Option<String>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT COUNT(*), COUNT(DISTINCT user), MIN(ts), MAX(ts)
+             FROM messages WHERE channel_id = ?1 AND ingested_at >= ?2",
+    )
+    .bind(channel_id)
+    .bind(since)
+    .fetch_one(db)
+    .await?;
+
+    let thread_count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(DISTINCT thread_ts) FROM messages
+         WHERE channel_id = ?1 AND thread_ts IS NOT NULL AND ingested_at >= ?2",
+    )
+    .bind(channel_id)
+    .bind(since)
+    .fetch_one(db)
+    .await?;
+
+    let top_participants = sqlx::query_as::<_, UserCount>(
+        "SELECT user, COUNT(*) AS count FROM messages
+         WHERE channel_id = ?1 AND ingested_at >= ?2 AND user <> ''
+         GROUP BY user ORDER BY count DESC LIMIT 5",
+    )
+    .bind(channel_id)
+    .bind(since)
+    .fetch_all(db)
+    .await?;
+
+    Ok(ChannelSummary {
+        channel_id: channel_id.to_string(),
+        message_count,
+        participant_count,
+        thread_count,
+        first_ts,
+        last_ts,
+        top_participants,
+    })
+}
+
+/// A user's messages across all channels (#15), newest first, with pagination/time filters.
+pub async fn user_activity(db: &Db, user: &str, page: &Page) -> Result<Vec<Message>> {
+    Ok(sqlx::query_as::<_, Message>(
+        "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
+         FROM messages
+         WHERE user = ?1
+           AND ingested_at >= ?2
+           AND (?3 IS NULL OR ts < ?3)
+           AND (?4 IS NULL OR ts < ?4)
+           AND (?5 IS NULL OR ts > ?5)
+         ORDER BY ts DESC LIMIT ?6",
+    )
+    .bind(user)
+    .bind(page.since.unwrap_or(0))
+    .bind(&page.cursor)
+    .bind(&page.before)
+    .bind(&page.after)
+    .bind(page.limit)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Messages mentioning `needle` (#16). Matches `@needle` or bare `needle` substrings.
+pub async fn mentions(db: &Db, needle: &str, page: &Page) -> Result<Vec<Message>> {
+    let like = format!("%{}%", needle.trim_start_matches('@'));
+    Ok(sqlx::query_as::<_, Message>(
+        "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
+         FROM messages
+         WHERE text LIKE ?1
+           AND ingested_at >= ?2
+           AND (?3 IS NULL OR ts < ?3)
+         ORDER BY ts DESC LIMIT ?4",
+    )
+    .bind(like)
+    .bind(page.since.unwrap_or(0))
+    .bind(&page.cursor)
+    .bind(page.limit)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Top-reacted messages (#16), optionally scoped to a channel, by summed reaction count.
+pub async fn top_reactions(
+    db: &Db,
+    channel_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<ReactedMessage>> {
+    Ok(sqlx::query_as::<_, ReactedMessage>(
+        "SELECT m.channel_id, m.ts, m.user, m.text, COALESCE(SUM(r.count), 0) AS total_reactions
+         FROM messages m
+         JOIN reactions r ON r.channel_id = m.channel_id AND r.ts = m.ts
+         WHERE (?1 IS NULL OR m.channel_id = ?1)
+         GROUP BY m.channel_id, m.ts
+         ORDER BY total_reactions DESC LIMIT ?2",
+    )
+    .bind(channel_id)
     .bind(limit)
     .fetch_all(db)
     .await?)

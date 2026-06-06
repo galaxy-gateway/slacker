@@ -140,6 +140,78 @@ async fn reactions_upsert_count_on_conflict() {
 }
 
 #[tokio::test]
+async fn list_threads_aggregates_replies() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(&db, "C1", "1.0", "alice", "root q", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "bob", "reply", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "3.0", "carol", "reply2", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    let threads = db::list_threads(&db, "C1", 10).await.unwrap();
+    assert_eq!(threads.len(), 1);
+    assert_eq!(threads[0].root_ts, "1.0");
+    assert_eq!(threads[0].reply_count, 2);
+    assert_eq!(threads[0].last_ts, "3.0");
+    assert_eq!(threads[0].root_text.as_deref(), Some("root q"));
+}
+
+#[tokio::test]
+async fn channel_summary_counts() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(&db, "C1", "1.0", "alice", "hi", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "alice", "again", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "3.0", "bob", "reply", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    let s = db::channel_summary(&db, "C1", None).await.unwrap();
+    assert_eq!(s.message_count, 3);
+    assert_eq!(s.participant_count, 2);
+    assert_eq!(s.thread_count, 1);
+    assert_eq!(s.first_ts.as_deref(), Some("1.0"));
+    assert_eq!(s.top_participants[0].user, "alice"); // 2 messages -> top
+}
+
+#[tokio::test]
+async fn user_activity_and_mentions_and_reactions() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(
+        &db,
+        "C1",
+        "1.0",
+        "alice",
+        "ping @bob ship it",
+        None,
+        None,
+        "",
+    )
+    .await
+    .unwrap();
+    db::upsert_message(&db, "C2", "2.0", "alice", "elsewhere", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_reaction(&db, "C1", "1.0", "rocket", "carol", 4)
+        .await
+        .unwrap();
+
+    let p = db::Page::with_limit(10);
+    assert_eq!(db::user_activity(&db, "alice", &p).await.unwrap().len(), 2);
+    let m = db::mentions(&db, "@bob", &p).await.unwrap();
+    assert_eq!(m.len(), 1);
+    assert_eq!(m[0].ts, "1.0");
+    let r = db::top_reactions(&db, None, 10).await.unwrap();
+    assert_eq!(r.len(), 1);
+    assert_eq!(r[0].total_reactions, 4);
+}
+
+#[tokio::test]
 async fn alerts_insert_and_list_unacked_filter() {
     let (_d, db) = fresh().await;
     db::insert_alert(&db, Some(1), "C1", "1.0", "match")

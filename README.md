@@ -45,8 +45,10 @@ Then load the extension: `chrome://extensions` → Developer mode → Load unpac
 Full walkthrough in [`docs/setup.md`](docs/setup.md).
 
 Open `app.slack.com`, browse channels/threads, and the daemon fills the DB. Add alert rules in the
-extension popup. Ask your agent to call `list_channels`, `get_channel_history`, `get_thread`,
-`search_messages`, `list_alerts`, or `get_recent_activity`.
+extension popup. Ask your agent to call any of the read-only MCP tools: `list_channels`,
+`get_channel_history`, `get_thread`, `search_messages` (FTS5), `list_threads`,
+`get_channel_summary`, `get_user_activity`, `get_mentions`, `get_reactions`, `list_alerts`,
+`get_recent_activity`. All return `{items, count, next_cursor}`; paginate with `cursor`.
 
 ## Docs
 

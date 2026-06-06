@@ -89,7 +89,8 @@ fn tool_defs() -> Value {
             "name": "list_channels",
             "description": "List Slack channels Slacker has observed, most-recently-seen first.",
             "inputSchema": { "type": "object", "properties": {} },
-            "outputSchema": list_output_schema()
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
         },
         {
             "name": "get_channel_history",
@@ -106,7 +107,8 @@ fn tool_defs() -> Value {
                 },
                 "required": ["channel"]
             },
-            "outputSchema": list_output_schema()
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
         },
         {
             "name": "get_thread",
@@ -119,7 +121,8 @@ fn tool_defs() -> Value {
                 },
                 "required": ["channel", "thread_ts"]
             },
-            "outputSchema": list_output_schema()
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
         },
         {
             "name": "search_messages",
@@ -137,7 +140,8 @@ fn tool_defs() -> Value {
                 },
                 "required": ["query"]
             },
-            "outputSchema": list_output_schema()
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
         },
         {
             "name": "list_alerts",
@@ -149,7 +153,8 @@ fn tool_defs() -> Value {
                     "unacknowledged_only": { "type": "boolean", "default": false }
                 }
             },
-            "outputSchema": list_output_schema()
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
         },
         {
             "name": "get_recent_activity",
@@ -161,9 +166,89 @@ fn tool_defs() -> Value {
                     "limit": { "type": "integer", "default": 100, "description": "1-1000" }
                 }
             },
-            "outputSchema": list_output_schema()
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
+        },
+        {
+            "name": "list_threads",
+            "description": "Threads in a channel (by id or name), most-recently-active first: root ts, reply count, last activity, participants, root text.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" }
+                },
+                "required": ["channel"]
+            },
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
+        },
+        {
+            "name": "get_channel_summary",
+            "description": "Structured stats for a channel (message_count, participant_count, thread_count, ts span, top_participants). The caller writes any prose summary.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "since": { "type": "integer", "description": "unix epoch ingested_at lower bound" }
+                },
+                "required": ["channel"]
+            },
+            "annotations": read_only()
+        },
+        {
+            "name": "get_user_activity",
+            "description": "A user's messages across all channels, newest first. Supports pagination + time bounds.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "user": { "type": "string", "description": "the display name as scraped" },
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" },
+                    "cursor": { "type": "string" },
+                    "before": { "type": "string" },
+                    "after": { "type": "string" },
+                    "since": { "type": "integer" }
+                },
+                "required": ["user"]
+            },
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
+        },
+        {
+            "name": "get_mentions",
+            "description": "Messages mentioning someone (matches `@who` or bare `who`), newest first.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "who": { "type": "string", "description": "handle/name to find mentions of" },
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" },
+                    "cursor": { "type": "string" },
+                    "since": { "type": "integer" }
+                },
+                "required": ["who"]
+            },
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
+        },
+        {
+            "name": "get_reactions",
+            "description": "Most-reacted messages by summed reaction count, optionally scoped to a channel.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name (optional)" },
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" }
+                }
+            },
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
         }
     ])
+}
+
+/// All current tools are read-only; advertise it so MCP clients can gate write tools later (#21).
+fn read_only() -> Value {
+    json!({ "readOnlyHint": true })
 }
 
 /// Shared output schema: every tool returns `{ items: [...], count, next_cursor }`.
@@ -235,6 +320,45 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let page = page_from(args, 50);
             let rows = db::search(db, &query, channel_id.as_deref(), &page).await?;
             Ok(messages_envelope(rows, page.limit))
+        }
+
+        "list_threads" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            let limit = i("limit").unwrap_or(50).clamp(1, 1000);
+            Ok(envelope(db::list_threads(db, &id, limit).await?, None))
+        }
+
+        "get_channel_summary" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            Ok(json!(db::channel_summary(db, &id, i("since")).await?))
+        }
+
+        "get_user_activity" => {
+            let user = s("user").ok_or_else(|| anyhow::anyhow!("user required"))?;
+            let page = page_from(args, 50);
+            let rows = db::user_activity(db, &user, &page).await?;
+            Ok(messages_envelope(rows, page.limit))
+        }
+
+        "get_mentions" => {
+            let who = s("who").ok_or_else(|| anyhow::anyhow!("who required"))?;
+            let page = page_from(args, 50);
+            let rows = db::mentions(db, &who, &page).await?;
+            Ok(messages_envelope(rows, page.limit))
+        }
+
+        "get_reactions" => {
+            let channel_id = match s("channel") {
+                Some(c) => db::resolve_channel(db, &c).await?,
+                None => None,
+            };
+            let limit = i("limit").unwrap_or(50).clamp(1, 1000);
+            Ok(envelope(
+                db::top_reactions(db, channel_id.as_deref(), limit).await?,
+                None,
+            ))
         }
 
         "list_alerts" => Ok(envelope(

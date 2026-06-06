@@ -74,8 +74,11 @@ Or add to your client's MCP config (stdio transport):
 }
 ```
 
-Then in the agent: `list_channels`, `get_channel_history`, `get_thread`, `search_messages`,
-`list_alerts`, `get_recent_activity`.
+Then in the agent (all read-only, results are `{items, count, next_cursor}`):
+`list_channels`, `get_channel_history`, `get_thread`, `search_messages` (FTS5),
+`list_threads`, `get_channel_summary`, `get_user_activity`, `get_mentions`, `get_reactions`,
+`list_alerts`, `get_recent_activity`. Paginated tools accept `limit` + `cursor` (pass the prior
+response's `next_cursor`) and `before`/`after`/`since` bounds.
 
 ## Verify end-to-end
 
