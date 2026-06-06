@@ -20,18 +20,40 @@
     chrome.storage.local.set({ slackerBackfill: p });
   }
 
-  // Resolve the channel's message scroller. The sidebar (channels/DMs) renders the same
-  // virtual-list class, so a bare document query can grab the wrong element and scroll nothing.
-  // Prefer the scroller inside the primary message pane; fall back to whichever virtual list
-  // actually contains message rows.
-  function findScroller() {
-    const pane = document.querySelector(S.messagePane);
-    const scoped = pane && pane.querySelector(S.messageList);
-    if (scoped) return scoped;
-    for (const el of document.querySelectorAll(S.messageList)) {
-      if (el.querySelector(S.messageContainer)) return el;
+  // Nearest ancestor that actually scrolls (overflow + content taller than the box).
+  function scrollableUp(el) {
+    let n = el;
+    while (n && n !== document.body) {
+      if (n.scrollHeight > n.clientHeight + 1) {
+        const oy = getComputedStyle(n).overflowY;
+        if (oy === "auto" || oy === "scroll") return n;
+      }
+      n = n.parentElement;
     }
     return null;
+  }
+
+  // The virtual-list element that holds message rows (not the empty list or the sidebar's, which
+  // share the class). Prefer one inside the primary message pane.
+  function messageListEl() {
+    const pane = document.querySelector(S.messagePane);
+    const scopes = pane ? [pane, document] : [document];
+    for (const scope of scopes) {
+      for (const el of scope.querySelectorAll(S.messageList)) {
+        if (el.querySelector(S.messageContainer)) return el;
+      }
+    }
+    return null;
+  }
+
+  // Resolve the element to drive. Slack's virtual list often reports scrollHeight === clientHeight
+  // (it is the full-height inner content); the real scroller is an overflow ancestor. Use whichever
+  // actually scrolls.
+  function findScroller() {
+    const inner = messageListEl();
+    if (!inner) return null;
+    if (inner.scrollHeight > inner.clientHeight + 1) return inner;
+    return scrollableUp(inner.parentElement);
   }
 
   // Timestamp of the oldest message rendered *inside the message scroller* — our progress + done

@@ -119,19 +119,23 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
 
 - Symptom: the popup Backfill control says `scrolling… 0 batches` and never advances; no older
   history lands in the DB.
-- Cause (fixed v0.9.0, #42): Slack's sidebar (channels/DMs) renders the **same**
-  `.c-virtual_list__scroll_container` class as the channel message list. `backfill.js` resolved the
-  scroller with a bare `document.querySelector` and grabbed the **sidebar** list, so writing
-  `scrollTop` scrolled nothing and no older messages rendered. A secondary hang: the done-check
-  required `scrollTop <= 1`, which the virtualized container never reports (it keeps a top sentinel).
-- Fix: `backfill.js` now resolves the scroller via `findScroller()` — prefer the virtual list inside
-  the primary message pane (`selectors.js: messagePane`), else the first list that actually contains
-  a `message_container`. `topTs()` is scoped to that scroller, the done-check no longer gates on
-  `scrollTop`, and a non-scrollable pane reports `channel fully loaded` immediately.
-- If still stuck after updating: open a channel first (backfill needs a message pane), reload the
-  unpacked extension, and confirm in the page console that
-  `document.querySelector('[data-qa="message_pane"]')` resolves on your Slack build — if not, the
-  `messagePane` selector needs the current `data-qa` hook added in `selectors.js`.
+- Cause (fixed across v0.9.0–v0.9.1, #42): two issues stacked.
+  1. Slack's sidebar (channels/DMs) renders the **same** `.c-virtual_list__scroll_container` class as
+     the channel message list, so a bare `document.querySelector` could grab the wrong list. Also the
+     done-check required `scrollTop <= 1`, which the virtualized container never reports.
+  2. The deeper one (v0.9.1): the element matching the message-list selector is the **full-height
+     inner content** — it reports `scrollHeight === clientHeight`, so it is *not* the scrolling box.
+     The real scroller is an **overflow ancestor**. Writing `scrollTop` on the inner element did
+     nothing, and the `scrollHeight <= clientHeight` guard then declared the channel fully loaded.
+     (Confirmed via `extension/tools/diag-selectors.js`: every matched list had `sh === ch`.)
+- Fix: `backfill.js` resolves the message-bearing list (`messageListEl()`, scoped to `messagePane`,
+  must contain a `message_container`), then drives the element that *actually* scrolls — the list
+  itself if it scrolls, otherwise the nearest overflow ancestor (`scrollableUp()`). `topTs()` is
+  scoped to that scroller and the done-check no longer gates on `scrollTop`.
+- If still stuck after updating: **reload the unpacked extension AND the Slack tab** (content scripts
+  only re-inject on tab reload), and run `extension/tools/diag-selectors.js` in the page console. If
+  no matched list reports `scrollable=true` and no ancestor scrolls, the scroller selector needs
+  updating in `selectors.js` for the current Slack build.
 
 ## Duplicate or stale messages
 
