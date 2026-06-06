@@ -88,11 +88,18 @@
   // after a Slack UI change. Surface it instead of silently capturing nothing.
   let healthState = null; // 'ok' | 'broken'
   function checkSelectorHealth() {
-    const onChannel = /\/client\/[^/]+\/[^/]+/.test(location.pathname);
-    const list = document.querySelector(S.messageList);
+    // Only real conversations have message containers. Slack channel/group/DM ids are C…/G…/D…;
+    // special routes (threads, activity, drafts, unreads, …) share the /client/{TEAM}/{X} shape but
+    // render no message list — flagging those as "broken" is a false positive.
+    const m = location.pathname.match(/\/client\/[^/]+\/([^/]+)/);
+    const onChannel = m && /^[CGD][A-Z0-9]+$/.test(m[1]);
+    // Scope to the primary message pane, not the first virtual list (the sidebar shares the class
+    // and always has height, which would mask an empty channel pane as "rendered").
+    const pane = document.querySelector(S.messagePane);
+    const list = pane && pane.querySelector(S.messageList);
     if (!onChannel || !list) return; // not a channel view; inconclusive
-    const containers = document.querySelectorAll(S.messageContainer).length;
-    // List exists and has rendered height but no parsable messages -> broken.
+    const containers = pane.querySelectorAll(S.messageContainer).length;
+    // Pane exists and has rendered height but no parsable messages -> selectors likely broken.
     const rendered = list.scrollHeight > 200;
     const state = containers === 0 && rendered ? "broken" : "ok";
     if (state !== healthState) {
