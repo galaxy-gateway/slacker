@@ -119,15 +119,21 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
 
 - Symptom: the popup Backfill control says `scrolling… 0 batches` and never advances; no older
   history lands in the DB.
-- Cause (fixed across v0.9.0–v0.9.1, #42): two issues stacked.
+- Cause (fixed across v0.9.0–v0.9.2, #42): three issues stacked.
   1. Slack's sidebar (channels/DMs) renders the **same** `.c-virtual_list__scroll_container` class as
      the channel message list, so a bare `document.querySelector` could grab the wrong list. Also the
      done-check required `scrollTop <= 1`, which the virtualized container never reports.
-  2. The deeper one (v0.9.1): the element matching the message-list selector is the **full-height
-     inner content** — it reports `scrollHeight === clientHeight`, so it is *not* the scrolling box.
-     The real scroller is an **overflow ancestor**. Writing `scrollTop` on the inner element did
-     nothing, and the `scrollHeight <= clientHeight` guard then declared the channel fully loaded.
-     (Confirmed via `extension/tools/diag-selectors.js`: every matched list had `sh === ch`.)
+  2. (v0.9.1) The element matching the message-list selector is the **full-height inner content** — it
+     reports `scrollHeight === clientHeight`, so it is *not* the scrolling box. The real scroller is an
+     **overflow ancestor**. Writing `scrollTop` on the inner element did nothing, and the
+     `scrollHeight <= clientHeight` guard then declared the channel fully loaded. (Confirmed via
+     `extension/tools/diag-selectors.js`: every matched list had `sh === ch`.)
+  3. (v0.9.2) **State deadlock.** `slackerBackfill` persists in `chrome.storage` across reloads. A
+     stale `{running:true}` from an earlier click made the popup hide **Start** (it hides whenever
+     `running`), and `stopBackfill` only flipped the in-memory flag without writing storage — so Stop
+     could not clear it. The popup was stranded showing an inert Stop forever. Fix: `stopBackfill`
+     now writes `{running:false, done:true}` to storage, and `backfill.js` resets any stale
+     `running:true` on load.
 - Fix: `backfill.js` resolves the message-bearing list (`messageListEl()`, scoped to `messagePane`,
   must contain a `message_container`), then drives the element that *actually* scrolls — the list
   itself if it scrolls, otherwise the nearest overflow ancestor (`scrollableUp()`). `topTs()` is

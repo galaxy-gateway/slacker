@@ -139,6 +139,20 @@
         progress({ running: false, done: true, scrolls: 0, reason: "error: " + (e && e.message) })
       );
     }
-    if (msg.cmd === "stopBackfill") running = false;
+    if (msg.cmd === "stopBackfill") {
+      running = false;
+      // Stop must clear the PERSISTED state even when no loop is active (e.g. a stale running:true
+      // left in storage from an earlier session). Otherwise the popup keeps hiding Start and the
+      // user is stranded with an inert Stop button.
+      progress({ running: false, done: true, scrolls: 0, reason: "stopped" });
+    }
+  });
+
+  // On load, clear any stale running flag from a prior session — nothing is scrolling yet, so a
+  // persisted running:true would wrongly hide Start and freeze the popup at "scrolling… 0 batches".
+  chrome.storage.local.get(["slackerBackfill"], (r) => {
+    if (r && r.slackerBackfill && r.slackerBackfill.running && !running) {
+      progress({ running: false, done: true, scrolls: 0, reason: "ready" });
+    }
   });
 })();

@@ -86,36 +86,47 @@
   // Selector-break detection (#40): if a channel view clearly rendered (message list present,
   // non-trivial content) but we parse zero message containers, our selectors are likely stale
   // after a Slack UI change. Surface it instead of silently capturing nothing.
-  let healthState = null; // 'ok' | 'broken'
+  let healthState = null; // 'ok' | 'broken' | null (inconclusive)
+  function setHealth(state) {
+    if (state === healthState) return;
+    healthState = state;
+    try {
+      chrome.runtime.sendMessage({ cmd: "selectorHealth", state: state || "ok", url: location.href });
+    } catch (e) {
+      /* SW asleep; next tick retries */
+    }
+    if (state === "broken") {
+      console.warn(
+        "Slacker: message list present but 0 messages parsed — selectors may be broken by a " +
+          "Slack update. See docs/troubleshooting.md (edit content/selectors.js)."
+      );
+    }
+  }
   function checkSelectorHealth() {
     // Only real conversations have message containers. Slack channel/group/DM ids are C…/G…/D…;
     // special routes (threads, activity, drafts, unreads, …) share the /client/{TEAM}/{X} shape but
-    // render no message list — flagging those as "broken" is a false positive.
+    // render no message list — leave the badge as-is rather than flipping it.
     const m = location.pathname.match(/\/client\/[^/]+\/([^/]+)/);
     const onChannel = m && /^[CGD][A-Z0-9]+$/.test(m[1]);
-    // Scope to the primary message pane, not the first virtual list (the sidebar shares the class
-    // and always has height, which would mask an empty channel pane as "rendered").
-    const pane = document.querySelector(S.messagePane);
-    const list = pane && pane.querySelector(S.messageList);
-    if (!onChannel || !list) return; // not a channel view; inconclusive
-    const containers = pane.querySelectorAll(S.messageContainer).length;
-    // Pane exists and has rendered height but no parsable messages -> selectors likely broken.
-    const rendered = list.scrollHeight > 200;
-    const state = containers === 0 && rendered ? "broken" : "ok";
-    if (state !== healthState) {
-      healthState = state;
-      try {
-        chrome.runtime.sendMessage({ cmd: "selectorHealth", state, url: location.href });
-      } catch (e) {
-        /* SW asleep; next tick retries */
-      }
-      if (state === "broken") {
-        console.warn(
-          "Slacker: message list present but 0 messages parsed — selectors may be broken by a " +
-            "Slack update. See docs/troubleshooting.md (edit content/selectors.js)."
-        );
+    if (!onChannel) return;
+    // Count document-wide: any parsed message means scraping works. Earlier we scoped this to a
+    // resolved "message pane", but that selector can match a wrapper that does NOT contain the
+    // rows (e.g. a scrollbar element), reporting 0 and pinning the badge red on a healthy page.
+    const containers = document.querySelectorAll(S.messageContainer).length;
+    if (containers > 0) {
+      setHealth("ok");
+      return;
+    }
+    // Zero parsed — only "broken" if a message list actually rendered with real height (otherwise
+    // the channel is just mid-load or genuinely empty, which is not a selector failure).
+    let rendered = false;
+    for (const el of document.querySelectorAll(S.messageList)) {
+      if (el.scrollHeight > 400) {
+        rendered = true;
+        break;
       }
     }
+    setHealth(rendered ? "broken" : null);
   }
 
   // Initial sweep of whatever is already rendered.
@@ -139,6 +150,14 @@
   });
 
   function start() {
+    // Load marker: prove which build is actually injected. If you don't see this (with the right
+    // version) in the Slack tab console after reloading, the new code is NOT loaded — reload the
+    // extension at chrome://extensions, then hard-reload the Slack tab.
+    try {
+      console.log("Slacker content scripts loaded v" + chrome.runtime.getManifest().version);
+    } catch (e) {
+      /* ignore */
+    }
     observer.observe(document.body, { childList: true, subtree: true });
     initialScan();
     // Re-check selector health periodically (page is virtualized; give it time to render).

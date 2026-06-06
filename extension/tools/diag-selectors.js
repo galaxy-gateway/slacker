@@ -24,4 +24,53 @@
       "class=" + String(el.className).slice(0, 50)
     );
   });
+
+  // --- replicate backfill.js findScroller() and test-drive it ---
+  function scrollableUp(el) {
+    var n = el;
+    while (n && n !== document.body) {
+      if (n.scrollHeight > n.clientHeight + 1) {
+        var oy = getComputedStyle(n).overflowY;
+        if (oy === "auto" || oy === "scroll") return n;
+      }
+      n = n.parentElement;
+    }
+    return null;
+  }
+  var inner = null;
+  Array.prototype.some.call(lists, function (el) {
+    if (el.querySelector(sel.messageContainer)) {
+      inner = el;
+      return true;
+    }
+    return false;
+  });
+  var scroller =
+    inner && inner.scrollHeight > inner.clientHeight + 1
+      ? inner
+      : inner
+        ? scrollableUp(inner.parentElement)
+        : null;
+  if (!scroller) {
+    console.log("RESOLVED SCROLLER: none (backfill would report no message list)");
+    return;
+  }
+  console.log(
+    "RESOLVED SCROLLER:",
+    "tag=" + scroller.tagName,
+    "class=" + String(scroller.className).slice(0, 60),
+    "scrollH=" + scroller.scrollHeight,
+    "clientH=" + scroller.clientHeight,
+    "scrollTop=" + scroller.scrollTop
+  );
+  var before = scroller.scrollTop;
+  scroller.scrollTop = Math.max(0, before - 400);
+  setTimeout(function () {
+    console.log(
+      "TEST SCROLL:",
+      "before=" + before,
+      "after=" + scroller.scrollTop,
+      scroller.scrollTop !== before ? "MOVED (drivable)" : "DID NOT MOVE (wrong element)"
+    );
+  }, 100);
 })();
