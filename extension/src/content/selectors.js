@@ -4,7 +4,15 @@
 
 const SLACKER_SELECTORS = {
   // The scrollable list that holds rendered messages in a channel or thread.
+  // NOTE: the sidebar (channels/DMs) renders the SAME virtual-list class, so a bare
+  // `querySelector` can grab the wrong one. Scope to `messagePane` (below) when you need the
+  // channel's scroller specifically — backfill.js does this.
   messageList: '.c-virtual_list__scroll_container, [data-qa="slack_kit_list"]',
+
+  // The primary message pane (the center column), used to scope the scroller away from the
+  // sidebar's virtual list. Slack wraps the channel view in one of these.
+  messagePane:
+    '[data-qa="message_pane"], [data-qa="slack_kit_scrollbar"], .p-workspace__primary_view_body, .p-message_pane',
 
   // A single message row (a "container" wraps gutter + content).
   messageContainer: '[data-qa="message_container"]',

@@ -20,9 +20,24 @@
     chrome.storage.local.set({ slackerBackfill: p });
   }
 
-  // Timestamp of the oldest currently-rendered message — our progress + done signal.
-  function topTs() {
-    const first = document.querySelector(S.messageContainer);
+  // Resolve the channel's message scroller. The sidebar (channels/DMs) renders the same
+  // virtual-list class, so a bare document query can grab the wrong element and scroll nothing.
+  // Prefer the scroller inside the primary message pane; fall back to whichever virtual list
+  // actually contains message rows.
+  function findScroller() {
+    const pane = document.querySelector(S.messagePane);
+    const scoped = pane && pane.querySelector(S.messageList);
+    if (scoped) return scoped;
+    for (const el of document.querySelectorAll(S.messageList)) {
+      if (el.querySelector(S.messageContainer)) return el;
+    }
+    return null;
+  }
+
+  // Timestamp of the oldest message rendered *inside the message scroller* — our progress + done
+  // signal. Scoped to the scroller so the sidebar/thread pane can't skew it.
+  function topTs(scroller) {
+    const first = (scroller || document).querySelector(S.messageContainer);
     return first ? T.tsOf(first) : null;
   }
 
@@ -32,15 +47,33 @@
     // is actually live — a frozen 0-batches reading then unambiguously means run() never started.
     progress({ running: true, done: false, scrolls: 0, topTs: null, reason: "starting" });
 
-    const list = document.querySelector(S.messageList);
+    const list = findScroller();
     if (!list) {
       running = false;
-      progress({ running: false, done: true, scrolls: 0, reason: "no message list on this page" });
+      progress({
+        running: false,
+        done: true,
+        scrolls: 0,
+        reason: "no message list on this page (open a channel first)",
+      });
       return;
     }
+    // Nothing to backfill if the pane isn't actually scrollable (all history already fits).
+    if (list.scrollHeight <= list.clientHeight + 1) {
+      running = false;
+      progress({
+        running: false,
+        done: true,
+        scrolls: 0,
+        topTs: topTs(list),
+        reason: "channel fully loaded (nothing older to fetch)",
+      });
+      return;
+    }
+
     let scrolls = 0;
     let stable = 0;
-    let lastTop = topTs();
+    let lastTop = topTs(list);
     progress({ running: true, done: false, scrolls: 0, topTs: lastTop, reason: "" });
 
     while (running && scrolls < MAX_SCROLLS) {
@@ -50,10 +83,11 @@
       await sleep(SETTLE_MS);
       scrolls++;
 
-      const nowTop = topTs();
-      // "Done" when the oldest rendered message hasn't changed for several rounds while pinned
-      // at the top — i.e. Slack has no older content to load.
-      if (nowTop && nowTop === lastTop && list.scrollTop <= 1) {
+      const nowTop = topTs(list);
+      // "Done" when the oldest rendered message stops changing for several rounds: Slack has no
+      // older content to prepend. We don't gate on scrollTop reaching 0 — the virtualized
+      // container often keeps a top sentinel and never reports exactly 0.
+      if (nowTop && nowTop === lastTop) {
         stable++;
       } else {
         stable = 0;

@@ -115,6 +115,24 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
   script was listening — the extension was reloaded after the Slack page loaded. Reload the Slack
   tab to re-inject the content script.
 
+## Backfill stuck at `0 batches (oldest ts ?)`
+
+- Symptom: the popup Backfill control says `scrolling… 0 batches` and never advances; no older
+  history lands in the DB.
+- Cause (fixed v0.9.0, #42): Slack's sidebar (channels/DMs) renders the **same**
+  `.c-virtual_list__scroll_container` class as the channel message list. `backfill.js` resolved the
+  scroller with a bare `document.querySelector` and grabbed the **sidebar** list, so writing
+  `scrollTop` scrolled nothing and no older messages rendered. A secondary hang: the done-check
+  required `scrollTop <= 1`, which the virtualized container never reports (it keeps a top sentinel).
+- Fix: `backfill.js` now resolves the scroller via `findScroller()` — prefer the virtual list inside
+  the primary message pane (`selectors.js: messagePane`), else the first list that actually contains
+  a `message_container`. `topTs()` is scoped to that scroller, the done-check no longer gates on
+  `scrollTop`, and a non-scrollable pane reports `channel fully loaded` immediately.
+- If still stuck after updating: open a channel first (backfill needs a message pane), reload the
+  unpacked extension, and confirm in the page console that
+  `document.querySelector('[data-qa="message_pane"]')` resolves on your Slack build — if not, the
+  `messagePane` selector needs the current `data-qa` hook added in `selectors.js`.
+
 ## Duplicate or stale messages
 
 - Dedupe is `UNIQUE(channel_id, ts)`; re-scrapes upsert (refresh text/reactions). A message edited in
