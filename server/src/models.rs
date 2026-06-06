@@ -70,6 +70,22 @@ pub struct ThreadInfo {
     pub root_text: Option<String>,
 }
 
+/// A first-class thread from the `threads` registry (#30). Unlike `ThreadInfo` (derived ad hoc by
+/// grouping messages), this is a persisted row the daemon maintains, with a `subscribed` flag for
+/// auto-follow (#31/#32) and timestamps for new-since-seen state (#33).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Thread {
+    pub channel_id: String,
+    pub root_ts: String,
+    pub reply_count: i64,
+    pub last_ts: String,
+    pub participants: String,
+    pub root_text: String,
+    pub subscribed: bool,
+    pub first_seen: i64,
+    pub last_updated: i64,
+}
+
 /// A user + their message count, used in channel summaries (#14).
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct UserCount {

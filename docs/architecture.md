@@ -51,6 +51,14 @@ the same relay.
   only message the SW. Avoids N sockets per N tabs.
 - **Timestamps.** Slack message `ts` (e.g. `1717600001.002`) is the stable per-message key and the
   thread root id. `UNIQUE(channel_id, ts)` dedupes re-scrapes; upserts refresh text/reactions.
+- **Thread registry (#30).** Threads are first-class rows in the `threads` table
+  `(channel_id, root_ts, reply_count, last_ts, participants, root_text, subscribed, first_seen,
+  last_updated)`, not just messages sharing a `thread_ts`. The daemon calls `db::refresh_thread`
+  whenever a thread frame or a channel message carrying a `thread_ts` lands, recomputing the rollup
+  from the authoritative `messages` table so it stays correct under partial scrapes. `subscribed`
+  is the work-list for auto-follow / headless re-scrape (#31/#32); `first_seen`/`last_updated` back
+  new-since-seen state (#33). The legacy ad-hoc `list_threads` (#13) still derives threads by
+  grouping messages — #33 migrates the MCP reads onto the registry.
 
 ## Components & contracts
 

@@ -410,6 +410,10 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                     .await
                     .ok();
             }
+            // A channel message that is itself a thread reply updates that thread's registry row (#30).
+            if let Some(root) = m.thread_ts.as_deref() {
+                db::refresh_thread(&state.db, &m.channel_id, root).await.ok();
+            }
 
             let event = Event {
                 channel_id: &m.channel_id,
@@ -450,6 +454,10 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                 };
                 pushes.extend(fire_alerts(state, &event).await);
             }
+            // Promote this thread to a first-class registry row, recomputed from messages (#30).
+            db::refresh_thread(&state.db, &t.channel_id, &t.thread_ts)
+                .await
+                .ok();
             pushes
         }
 

@@ -62,6 +62,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
     for sql in [
         include_str!("../migrations/0001_init.sql"),
         include_str!("../migrations/0003_write.sql"),
+        include_str!("../migrations/0004_threads.sql"),
     ] {
         for stmt in sql.split(';') {
             let s = stmt.trim();
@@ -404,6 +405,91 @@ pub async fn list_threads(db: &Db, channel_id: &str, limit: i64) -> Result<Vec<T
     )
     .bind(channel_id)
     .bind(limit)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Refresh (upsert) a thread's registry row (#30) from the authoritative `messages` table. Called
+/// whenever a thread frame or a channel message carrying a `thread_ts` lands, so the rollup stays
+/// correct even when a scrape only captured part of a thread. Preserves `subscribed`/`first_seen`.
+pub async fn refresh_thread(db: &Db, channel_id: &str, root_ts: &str) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO threads
+            (channel_id, root_ts, reply_count, last_ts, participants, root_text, last_updated)
+         SELECT ?1, ?2,
+            (SELECT COUNT(*) FROM messages
+              WHERE channel_id = ?1 AND thread_ts = ?2),
+            (SELECT COALESCE(MAX(ts), '') FROM messages
+              WHERE channel_id = ?1 AND (ts = ?2 OR thread_ts = ?2)),
+            (SELECT COALESCE(GROUP_CONCAT(DISTINCT user), '') FROM messages
+              WHERE channel_id = ?1 AND (ts = ?2 OR thread_ts = ?2)),
+            (SELECT COALESCE(text, '') FROM messages
+              WHERE channel_id = ?1 AND ts = ?2),
+            strftime('%s','now')
+         ON CONFLICT(channel_id, root_ts) DO UPDATE SET
+            reply_count  = excluded.reply_count,
+            last_ts      = excluded.last_ts,
+            participants = excluded.participants,
+            root_text    = excluded.root_text,
+            last_updated = excluded.last_updated",
+    )
+    .bind(channel_id)
+    .bind(root_ts)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Subscribe/unsubscribe a thread (#30/#31). Inserts a minimal registry row if the thread has not
+/// been seen yet (e.g. auto-follow firing before the pane was scraped); a later `refresh_thread`
+/// fills in the rollup.
+pub async fn set_thread_subscribed(
+    db: &Db,
+    channel_id: &str,
+    root_ts: &str,
+    subscribed: bool,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO threads (channel_id, root_ts, subscribed)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(channel_id, root_ts) DO UPDATE SET subscribed = excluded.subscribed",
+    )
+    .bind(channel_id)
+    .bind(root_ts)
+    .bind(subscribed)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Registry-backed thread list (#30), most-recently-active first. Optionally restrict to a channel.
+pub async fn thread_registry(
+    db: &Db,
+    channel_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<crate::models::Thread>> {
+    Ok(sqlx::query_as::<_, crate::models::Thread>(
+        "SELECT channel_id, root_ts, reply_count, last_ts, participants, root_text,
+                subscribed, first_seen, last_updated
+         FROM threads
+         WHERE (?1 IS NULL OR channel_id = ?1)
+         ORDER BY last_ts DESC LIMIT ?2",
+    )
+    .bind(channel_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Subscribed threads (#31/#32): the re-scrape work-list for the extension.
+pub async fn subscribed_threads(db: &Db) -> Result<Vec<crate::models::Thread>> {
+    Ok(sqlx::query_as::<_, crate::models::Thread>(
+        "SELECT channel_id, root_ts, reply_count, last_ts, participants, root_text,
+                subscribed, first_seen, last_updated
+         FROM threads
+         WHERE subscribed = 1
+         ORDER BY last_ts DESC",
+    )
     .fetch_all(db)
     .await?)
 }

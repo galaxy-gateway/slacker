@@ -48,6 +48,55 @@ async fn thread_returns_root_and_replies_in_order() {
 }
 
 #[tokio::test]
+async fn thread_registry_rolls_up_and_subscribes() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "b", "reply1", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "3.0", "a", "reply2", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::refresh_thread(&db, "C1", "1.0").await.unwrap();
+
+    let reg = db::thread_registry(&db, Some("C1"), 10).await.unwrap();
+    assert_eq!(reg.len(), 1);
+    let t = &reg[0];
+    assert_eq!(t.root_ts, "1.0");
+    assert_eq!(t.reply_count, 2); // replies only (2.0, 3.0)
+    assert_eq!(t.last_ts, "3.0"); // newest among root + replies
+    assert_eq!(t.root_text, "root");
+    assert!(t.participants.contains('a') && t.participants.contains('b'));
+    assert!(!t.subscribed);
+
+    // Subscribing is idempotent and reflected in the subscribed work-list.
+    db::set_thread_subscribed(&db, "C1", "1.0", true)
+        .await
+        .unwrap();
+    let subs = db::subscribed_threads(&db).await.unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].root_ts, "1.0");
+    // Refresh after subscribing must preserve the flag.
+    db::refresh_thread(&db, "C1", "1.0").await.unwrap();
+    assert!(db::thread_registry(&db, None, 10).await.unwrap()[0].subscribed);
+}
+
+#[tokio::test]
+async fn subscribe_before_scrape_creates_row() {
+    let (_d, db) = fresh().await;
+    // Auto-follow (#31) may subscribe a thread the pane has not been scraped yet.
+    db::set_thread_subscribed(&db, "C9", "5.0", true)
+        .await
+        .unwrap();
+    let subs = db::subscribed_threads(&db).await.unwrap();
+    assert_eq!(subs.len(), 1);
+    assert_eq!(subs[0].channel_id, "C9");
+    assert_eq!(subs[0].reply_count, 0); // rollup fills in on a later refresh_thread
+}
+
+#[tokio::test]
 async fn search_is_substring_and_channel_scoped() {
     let (_d, db) = fresh().await;
     db::upsert_message(&db, "C1", "1.0", "a", "deploy the thing", None, None, "")
