@@ -74,5 +74,45 @@ chrome.storage.local.get(["slackerRules"], (r) => {
   renderRules();
 });
 
+// --- Backfill (#42): drive the active Slack tab's content script ---
+const backfillStart = document.getElementById("backfill-start");
+const backfillStop = document.getElementById("backfill-stop");
+const backfillStatus = document.getElementById("backfill-status");
+
+function sendToActiveTab(cmd) {
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    if (tabs[0]) chrome.tabs.sendMessage(tabs[0].id, { cmd });
+  });
+}
+
+backfillStart.addEventListener("click", () => {
+  chrome.storage.local.set({ slackerBackfill: { running: true, scrolls: 0, reason: "" } });
+  sendToActiveTab("startBackfill");
+});
+backfillStop.addEventListener("click", () => sendToActiveTab("stopBackfill"));
+
+function refreshBackfill() {
+  chrome.storage.local.get(["slackerBackfill"], (r) => {
+    const b = r.slackerBackfill;
+    if (!b) {
+      backfillStatus.textContent = "";
+      backfillStop.hidden = true;
+      backfillStart.hidden = false;
+      return;
+    }
+    backfillStop.hidden = !b.running;
+    backfillStart.hidden = !!b.running;
+    if (b.running) {
+      backfillStatus.textContent = `scrolling… ${b.scrolls} batches (oldest ts ${b.topTs || "?"})`;
+    } else if (b.done) {
+      backfillStatus.textContent = `done: ${b.reason} (${b.scrolls} batches)`;
+    }
+  });
+}
+
 refreshStatus();
-setInterval(refreshStatus, 1500);
+refreshBackfill();
+setInterval(() => {
+  refreshStatus();
+  refreshBackfill();
+}, 1000);

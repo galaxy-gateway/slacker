@@ -49,6 +49,15 @@ Run it under launchd/systemd/`tmux` so it stays up. (If you change `SLACKER_WS_A
 3. **Load unpacked** → select the `extension/` directory
 4. Open `https://app.slack.com`. Click the Slacker toolbar icon → popup should show **connected**.
 
+## 3b. Backfill a channel's history
+
+Scraping only captures messages that render as you browse. To pull a channel's older history into
+the DB, open the channel and click **Backfill this channel** in the popup. It auto-scrolls the
+message list upward, letting the scraper ingest each lazy-loaded batch, until it reaches the channel
+start (or a safety cap of ~800 scroll batches — rerun to continue a very long channel). **Stop**
+halts it. Progress (batches + oldest timestamp reached) shows in the popup. Leave the Slack tab
+focused while it runs.
+
 ## 4. Add alert rules
 
 In the popup, choose a kind (keyword / regex / mention / channel / reaction), enter a pattern, and

@@ -1,0 +1,76 @@
+// Scroll-to-backfill (#42): programmatically scroll the channel message list upward so the
+// existing scraper (scraper.js MutationObserver) ingests older messages into the daemon's DB.
+// Bounded (max scrolls) and stoppable; reports progress to chrome.storage for the popup.
+//
+// We do NOT ingest here — scraper.js already captures every row that renders. This file's only
+// job is to make older rows render by driving the virtualized scroll container to the top.
+
+(function () {
+  const S = globalThis.SLACKER_SELECTORS;
+  const T = globalThis.SlackerThread;
+
+  const MAX_SCROLLS = 800; // hard cap so a multi-year channel can't run forever
+  const SETTLE_MS = 750; // wait for Slack to lazy-load + render each batch
+  const STABLE_ROUNDS = 5; // stop once the topmost message stops changing this many rounds
+
+  let running = false;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function progress(p) {
+    chrome.storage.local.set({ slackerBackfill: p });
+  }
+
+  // Timestamp of the oldest currently-rendered message — our progress + done signal.
+  function topTs() {
+    const first = document.querySelector(S.messageContainer);
+    return first ? T.tsOf(first) : null;
+  }
+
+  async function run() {
+    const list = document.querySelector(S.messageList);
+    if (!list) {
+      progress({ running: false, done: true, scrolls: 0, reason: "no message list on this page" });
+      return;
+    }
+    running = true;
+    let scrolls = 0;
+    let stable = 0;
+    let lastTop = topTs();
+    progress({ running: true, done: false, scrolls: 0, topTs: lastTop, reason: "" });
+
+    while (running && scrolls < MAX_SCROLLS) {
+      const before = list.scrollTop;
+      // Jump up ~85% of a viewport; Slack prepends older messages when we near the top.
+      list.scrollTop = Math.max(0, before - Math.round(list.clientHeight * 0.85));
+      await sleep(SETTLE_MS);
+      scrolls++;
+
+      const nowTop = topTs();
+      // "Done" when the oldest rendered message hasn't changed for several rounds while pinned
+      // at the top — i.e. Slack has no older content to load.
+      if (nowTop && nowTop === lastTop && list.scrollTop <= 1) {
+        stable++;
+      } else {
+        stable = 0;
+      }
+      lastTop = nowTop;
+      progress({ running: true, done: false, scrolls, topTs: nowTop, reason: "" });
+
+      if (stable >= STABLE_ROUNDS) break;
+    }
+
+    const reason = !running
+      ? "stopped"
+      : scrolls >= MAX_SCROLLS
+        ? "hit max scrolls (channel very long) — run again to continue"
+        : "reached channel start";
+    running = false;
+    progress({ running: false, done: true, scrolls, topTs: lastTop, reason });
+  }
+
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (!msg) return;
+    if (msg.cmd === "startBackfill" && !running) run();
+    if (msg.cmd === "stopBackfill") running = false;
+  });
+})();

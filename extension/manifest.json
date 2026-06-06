@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Slacker",
-  "version": "0.2.0",
+  "version": "0.5.0",
   "description": "Scrape Slack web channel history, threads, and reactions; watch for alerts; stream to a local Rust MCP server over WebSocket.",
   "permissions": ["storage", "notifications", "alarms"],
   "host_permissions": [
@@ -18,7 +18,8 @@
         "src/shared/protocol.js",
         "src/content/selectors.js",
         "src/content/thread-reader.js",
-        "src/content/scraper.js"
+        "src/content/scraper.js",
+        "src/content/backfill.js"
       ],
       "run_at": "document_idle"
     }

@@ -42,6 +42,16 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
 - The MCP server reads the same `SLACKER_DB`; if you overrode it for the daemon, set it for the MCP
   registration too.
 
+## Backfill stops early or misses messages
+
+- Backfill (popup → "Backfill this channel") drives the virtualized scroll container up. If it
+  reports "reached channel start" too soon, the list lost focus or Slack stalled lazy-loading —
+  keep the Slack tab focused and rerun. Dedupe (`UNIQUE(channel_id, ts)`) makes reruns safe.
+- Very long channels hit the ~800-batch safety cap ("hit max scrolls"); just run it again to
+  continue from where the rendered window now sits.
+- Scrolling too fast can skip rows on slow machines — the built-in settle delay (~750ms/batch)
+  usually covers it; if you see gaps, scroll that range manually to fill them.
+
 ## Duplicate or stale messages
 
 - Dedupe is `UNIQUE(channel_id, ts)`; re-scrapes upsert (refresh text/reactions). A message edited in
