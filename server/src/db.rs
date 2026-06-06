@@ -63,15 +63,28 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0001_init.sql"),
         include_str!("../migrations/0003_write.sql"),
         include_str!("../migrations/0004_threads.sql"),
+        include_str!("../migrations/0005_thread_seen.sql"),
     ] {
         for stmt in sql.split(';') {
             let s = stmt.trim();
-            if !s.is_empty() {
-                sqlx::query(s).execute(&pool).await?;
+            if s.is_empty() {
+                continue;
+            }
+            if let Err(e) = sqlx::query(s).execute(&pool).await {
+                // `ALTER ... ADD COLUMN` is not idempotent, but the loader re-runs every migration
+                // on each startup. Tolerate the duplicate-column error so additive migrations are
+                // safe to replay; surface anything else.
+                let msg = e.to_string();
+                if s.to_ascii_uppercase().contains("ADD COLUMN") && msg.contains("duplicate column")
+                {
+                    continue;
+                }
+                return Err(e.into());
             }
         }
     }
     ensure_fts(&pool).await;
+    seed_thread_registry(&pool).await;
     Ok(pool)
 }
 
@@ -100,6 +113,28 @@ async fn ensure_fts(pool: &Db) {
             .await;
     }
     FTS_OK.store(true, Ordering::Relaxed);
+}
+
+/// Seed the thread registry (#30) from existing messages so threads ingested before the registry
+/// landed still appear in `list_threads`/`get_thread`. Runs every startup but only fills *missing*
+/// rows (`ON CONFLICT DO NOTHING`), so it never clobbers `subscribed`/`last_seen_ts`. The daemon's
+/// `refresh_thread` keeps rows accurate from here on.
+async fn seed_thread_registry(pool: &Db) {
+    let _ = sqlx::query(
+        "INSERT INTO threads (channel_id, root_ts, reply_count, last_ts, participants, root_text)
+         SELECT m.channel_id, m.thread_ts,
+                COUNT(*),
+                MAX(m.ts),
+                COALESCE(GROUP_CONCAT(DISTINCT m.user), ''),
+                COALESCE((SELECT text FROM messages r
+                           WHERE r.channel_id = m.channel_id AND r.ts = m.thread_ts), '')
+         FROM messages m
+         WHERE m.thread_ts IS NOT NULL
+         GROUP BY m.channel_id, m.thread_ts
+         ON CONFLICT(channel_id, root_ts) DO NOTHING",
+    )
+    .execute(pool)
+    .await;
 }
 
 /// Turn a free-text query into an FTS5 MATCH string: alnum tokens, each prefix-matched
@@ -492,6 +527,88 @@ pub async fn subscribed_threads(db: &Db) -> Result<Vec<crate::models::Thread>> {
     )
     .fetch_all(db)
     .await?)
+}
+
+/// Emoji names that signal a thread was resolved (#33). Heuristic — Slack has no native resolved
+/// flag, so a check-mark reaction on the root is the convention we recognize.
+const RESOLVED_EMOJI: &str = "'white_check_mark','heavy_check_mark','ballot_box_with_check'";
+
+/// Thread state for a channel (#33), registry-backed. Adds derived state on top of the rollup:
+/// `resolved` (heuristic — check-mark reaction on the root), `new_reply_count` (replies newer than
+/// `last_seen_ts`), and the seen marker itself. Most-recently-active first.
+pub async fn thread_states(
+    db: &Db,
+    channel_id: &str,
+    limit: i64,
+) -> Result<Vec<crate::models::ThreadState>> {
+    let sql = format!(
+        "SELECT t.root_ts, t.reply_count, t.last_ts, t.participants, t.root_text, t.subscribed,
+                EXISTS(SELECT 1 FROM reactions x
+                        WHERE x.channel_id = t.channel_id AND x.ts = t.root_ts
+                          AND x.emoji IN ({RESOLVED_EMOJI})) AS resolved,
+                (SELECT COUNT(*) FROM messages m
+                  WHERE m.channel_id = t.channel_id AND m.thread_ts = t.root_ts
+                    AND m.ts > t.last_seen_ts) AS new_reply_count,
+                t.last_seen_ts
+         FROM threads t
+         WHERE t.channel_id = ?1
+         ORDER BY t.last_ts DESC LIMIT ?2"
+    );
+    Ok(sqlx::query_as::<_, crate::models::ThreadState>(&sql)
+        .bind(channel_id)
+        .bind(limit)
+        .fetch_all(db)
+        .await?)
+}
+
+/// State for a single thread (#33), or None if it is not in the registry.
+pub async fn thread_state(
+    db: &Db,
+    channel_id: &str,
+    root_ts: &str,
+) -> Result<Option<crate::models::ThreadState>> {
+    let sql = format!(
+        "SELECT t.root_ts, t.reply_count, t.last_ts, t.participants, t.root_text, t.subscribed,
+                EXISTS(SELECT 1 FROM reactions x
+                        WHERE x.channel_id = t.channel_id AND x.ts = t.root_ts
+                          AND x.emoji IN ({RESOLVED_EMOJI})) AS resolved,
+                (SELECT COUNT(*) FROM messages m
+                  WHERE m.channel_id = t.channel_id AND m.thread_ts = t.root_ts
+                    AND m.ts > t.last_seen_ts) AS new_reply_count,
+                t.last_seen_ts
+         FROM threads t
+         WHERE t.channel_id = ?1 AND t.root_ts = ?2 LIMIT 1"
+    );
+    Ok(sqlx::query_as::<_, crate::models::ThreadState>(&sql)
+        .bind(channel_id)
+        .bind(root_ts)
+        .fetch_optional(db)
+        .await?)
+}
+
+/// Mark a thread seen up to its newest message (#33): sets `last_seen_ts` so `new_reply_count` goes
+/// to zero until newer replies arrive. Upserts a registry row if the thread is not yet present.
+/// Returns the ts marked. (Daemon-only — the MCP server routes here via the control socket.)
+pub async fn mark_thread_seen(db: &Db, channel_id: &str, root_ts: &str) -> Result<String> {
+    let last: String = sqlx::query_scalar(
+        "SELECT COALESCE(MAX(ts), '') FROM messages
+          WHERE channel_id = ?1 AND (ts = ?2 OR thread_ts = ?2)",
+    )
+    .bind(channel_id)
+    .bind(root_ts)
+    .fetch_one(db)
+    .await?;
+    sqlx::query(
+        "INSERT INTO threads (channel_id, root_ts, last_seen_ts)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(channel_id, root_ts) DO UPDATE SET last_seen_ts = excluded.last_seen_ts",
+    )
+    .bind(channel_id)
+    .bind(root_ts)
+    .bind(&last)
+    .execute(db)
+    .await?;
+    Ok(last)
 }
 
 /// Structured channel summary (#14): counts, span, threads, top participants.

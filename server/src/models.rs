@@ -86,6 +86,22 @@ pub struct Thread {
     pub last_updated: i64,
 }
 
+/// Derived thread state for agents (#33): registry rollup plus `resolved` (heuristic — a check-mark
+/// reaction on the root), `new_reply_count` (replies newer than `last_seen_ts`), and the seen
+/// marker. Returned by `list_threads`/`get_thread`.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct ThreadState {
+    pub root_ts: String,
+    pub reply_count: i64,
+    pub last_ts: String,
+    pub participants: String,
+    pub root_text: String,
+    pub subscribed: bool,
+    pub resolved: bool,
+    pub new_reply_count: i64,
+    pub last_seen_ts: String,
+}
+
 /// A user + their message count, used in channel summaries (#14).
 #[derive(Debug, Clone, Serialize, FromRow)]
 pub struct UserCount {

@@ -58,9 +58,15 @@ the same relay.
   from the authoritative `messages` table so it stays correct under partial scrapes. When an alert
   fires on a message/reply/reaction the daemon auto-follows its thread (#31) — `auto_follow`
   subscribes the root (`thread_root` resolves reply→`thread_ts`, top-level→`ts`). `subscribed` is
-  the re-scrape work-list (`db::subscribed_threads`) for headless capture (#32);
-  `first_seen`/`last_updated` back new-since-seen state (#33). The legacy ad-hoc `list_threads`
-  (#13) still derives threads by grouping messages — #33 migrates the MCP reads onto the registry.
+  the re-scrape work-list (`db::subscribed_threads`) for headless capture (#32). Thread state (#33)
+  is exposed via MCP: `list_threads`/`get_thread` are registry-backed and return `resolved` (a
+  heuristic — a check-mark reaction on the root), `new_reply_count` (replies newer than
+  `last_seen_ts`), `subscribed`, and participants. Agents clear the unread count with the
+  `mark_thread_seen` tool, which (like all writes) routes through the control socket so the daemon
+  stays the only writer — it sets `last_seen_ts` and touches nothing in Slack. On startup
+  `seed_thread_registry` backfills rows for threads ingested before the registry existed. The legacy
+  `list_threads`-by-grouping query remains for the older code path but the MCP reads now use the
+  registry.
 
 ## Components & contracts
 

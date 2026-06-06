@@ -103,6 +103,21 @@ impl State {
         Ok(safety::evaluate(channel, text, &cfg, recent))
     }
 
+    /// Mark a thread seen (#33). MCP resolves the channel to an id and relays here via the control
+    /// socket so the daemon stays the only writer.
+    async fn mark_thread_seen(&self, args: Value) -> Result<Value> {
+        let channel = args
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("mark_thread_seen requires channel_id"))?;
+        let root = args
+            .get("thread_ts")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("mark_thread_seen requires thread_ts"))?;
+        let seen = db::mark_thread_seen(&self.db, channel, root).await?;
+        Ok(json!({ "marked": true, "last_seen_ts": seen }))
+    }
+
     /// Preview-only (#22): run the gate, record the outcome, return the Decision. Sends nothing.
     async fn write_preflight(&self, args: Value) -> Result<Value> {
         let (action, channel, text) = write_args(&args)?;
@@ -254,6 +269,8 @@ async fn main() -> Result<()> {
                     "write_preflight" => st.write_preflight(args).await,
                     // Gated write: gate -> relay -> audit (#23/#24).
                     "write" => st.execute_write(args).await,
+                    // Thread seen-marker (#33) — a pure DB write, never touches the extension.
+                    "mark_thread_seen" => st.mark_thread_seen(args).await,
                     // Everything else relays straight to the extension (#9).
                     _ => st.dispatch_command(&action, args).await,
                 }

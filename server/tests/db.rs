@@ -84,6 +84,45 @@ async fn thread_registry_rolls_up_and_subscribes() {
 }
 
 #[tokio::test]
+async fn thread_state_tracks_new_replies_resolved_and_seen() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "b", "r1", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::refresh_thread(&db, "C1", "1.0").await.unwrap();
+
+    // Nothing seen yet: every reply is new, not resolved.
+    let st = db::thread_states(&db, "C1", 10).await.unwrap();
+    assert_eq!(st.len(), 1);
+    assert_eq!(st[0].new_reply_count, 1);
+    assert!(!st[0].resolved);
+
+    // Marking seen advances last_seen_ts to the newest message.
+    let marked = db::mark_thread_seen(&db, "C1", "1.0").await.unwrap();
+    assert_eq!(marked, "2.0");
+    let st = db::thread_state(&db, "C1", "1.0").await.unwrap().unwrap();
+    assert_eq!(st.new_reply_count, 0);
+
+    // A reply after the seen marker counts again.
+    db::upsert_message(&db, "C1", "3.0", "c", "r2", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::refresh_thread(&db, "C1", "1.0").await.unwrap();
+    let st = db::thread_state(&db, "C1", "1.0").await.unwrap().unwrap();
+    assert_eq!(st.new_reply_count, 1);
+
+    // A check-mark reaction on the root flips the resolved heuristic.
+    db::upsert_reaction(&db, "C1", "1.0", "white_check_mark", "a", 1)
+        .await
+        .unwrap();
+    let st = db::thread_state(&db, "C1", "1.0").await.unwrap().unwrap();
+    assert!(st.resolved);
+}
+
+#[tokio::test]
 async fn subscribe_before_scrape_creates_row() {
     let (_d, db) = fresh().await;
     // Auto-follow (#31) may subscribe a thread the pane has not been scraped yet.

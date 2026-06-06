@@ -113,7 +113,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_thread",
-            "description": "All messages in a thread, given the channel and the thread root ts.",
+            "description": "A thread given the channel and root ts. Returns {state, messages}: messages is every reply in order; state is the registry rollup (reply_count, participants, subscribed) plus derived fields resolved (heuristic: check-mark reaction on the root), new_reply_count (replies newer than last_seen_ts), and last_seen_ts. state is null if the thread is not yet in the registry.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -122,7 +122,6 @@ fn tool_defs() -> Value {
                 },
                 "required": ["channel", "thread_ts"]
             },
-            "outputSchema": list_output_schema(),
             "annotations": read_only()
         },
         {
@@ -172,7 +171,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "list_threads",
-            "description": "Threads in a channel (by id or name), most-recently-active first: root ts, reply count, last activity, participants, root text.",
+            "description": "Threads in a channel (by id or name), most-recently-active first. Each: root_ts, reply_count, last_ts, participants, root_text, subscribed, resolved (heuristic: check-mark reaction on the root), new_reply_count (replies newer than last_seen_ts), last_seen_ts.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -331,6 +330,19 @@ fn tool_defs() -> Value {
                 "required": ["channel"]
             },
             "annotations": write_action()
+        },
+        {
+            "name": "mark_thread_seen",
+            "description": "Mark a thread seen up to its newest message (#33). Sets last_seen_ts so its new_reply_count returns to zero until newer replies arrive. This is Slacker bookkeeping only — it does NOT touch Slack or mark anything read in the workspace.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "thread_ts": { "type": "string", "description": "thread root ts" }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
         }
     ])
 }
@@ -402,7 +414,9 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
             let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
-            Ok(envelope(db::thread(db, &id, &thread_ts).await?, None))
+            let messages = db::thread(db, &id, &thread_ts).await?;
+            let state = db::thread_state(db, &id, &thread_ts).await?;
+            Ok(json!({ "state": state, "messages": messages }))
         }
 
         "search_messages" => {
@@ -420,7 +434,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             let limit = i("limit").unwrap_or(50).clamp(1, 1000);
-            Ok(envelope(db::list_threads(db, &id, limit).await?, None))
+            Ok(envelope(db::thread_states(db, &id, limit).await?, None))
         }
 
         "get_channel_summary" => {
@@ -534,6 +548,19 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             control::call(
                 "write",
                 json!({ "action": "mark_read", "channel": channel, "ts": s("ts") }),
+            )
+            .await
+        }
+
+        // Thread seen-marker (#33). Resolve the channel here (read side), then relay to the daemon
+        // so it stays the only writer.
+        "mark_thread_seen" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "mark_thread_seen",
+                json!({ "channel_id": id, "thread_ts": thread_ts }),
             )
             .await
         }
