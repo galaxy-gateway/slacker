@@ -4,10 +4,40 @@ use anyhow::Result;
 use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
 use sqlx::{Pool, Sqlite};
 use std::str::FromStr;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::{Alert, AlertRule, Channel, Message};
 
 pub type Db = Pool<Sqlite>;
+
+/// Whether the FTS5 index built successfully. If false, `search` falls back to `LIKE`.
+static FTS_OK: AtomicBool = AtomicBool::new(false);
+
+/// True if full-text search (FTS5) is available for this process.
+pub fn fts_available() -> bool {
+    FTS_OK.load(Ordering::Relaxed)
+}
+
+/// Pagination + time-window options shared by the read queries (#12).
+/// Cursor/`before`/`after` filter on message `ts` (Slack message time, lexicographically sortable);
+/// `since` filters on `ingested_at` (epoch seconds, when Slacker saw it).
+#[derive(Clone, Default)]
+pub struct Page {
+    pub limit: i64,
+    pub cursor: Option<String>, // exclusive upper bound on ts, for DESC paging
+    pub before: Option<String>, // exclusive: ts < before
+    pub after: Option<String>,  // exclusive: ts > after
+    pub since: Option<i64>,     // ingested_at >= since
+}
+
+impl Page {
+    pub fn with_limit(limit: i64) -> Self {
+        Page {
+            limit,
+            ..Default::default()
+        }
+    }
+}
 
 /// Open (create if missing) the SQLite pool in WAL mode and apply the schema.
 pub async fn open(path: &std::path::Path) -> Result<Db> {
@@ -31,7 +61,55 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
             sqlx::query(s).execute(&pool).await?;
         }
     }
+    ensure_fts(&pool).await;
     Ok(pool)
+}
+
+/// Build the FTS5 index + sync triggers (#11). Tolerant: if FTS5 is unavailable in this SQLite
+/// build, log and leave `FTS_OK = false` so search falls back to `LIKE`. Trigger bodies contain
+/// ';', so this runs via `raw_sql`, not the split-on-';' loader.
+async fn ensure_fts(pool: &Db) {
+    let sql = include_str!("../migrations/0002_fts.sql");
+    if let Err(e) = sqlx::raw_sql(sql).execute(pool).await {
+        tracing::warn!(error = %e, "FTS5 unavailable — search will use LIKE fallback");
+        FTS_OK.store(false, Ordering::Relaxed);
+        return;
+    }
+    // Backfill the index from existing rows the first time (triggers cover everything after).
+    let indexed: i64 = sqlx::query_scalar("SELECT count(*) FROM messages_fts")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+    let total: i64 = sqlx::query_scalar("SELECT count(*) FROM messages")
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0);
+    if indexed == 0 && total > 0 {
+        let _ = sqlx::query("INSERT INTO messages_fts(messages_fts) VALUES ('rebuild')")
+            .execute(pool)
+            .await;
+    }
+    FTS_OK.store(true, Ordering::Relaxed);
+}
+
+/// Turn a free-text query into an FTS5 MATCH string: alnum tokens, each prefix-matched
+/// (`deploy*`), implicitly ANDed. Returns None if nothing usable remains (caller uses LIKE).
+fn fts_match(raw: &str) -> Option<String> {
+    let tokens: Vec<String> = raw
+        .split_whitespace()
+        .map(|t| {
+            t.chars()
+                .filter(|c| c.is_alphanumeric())
+                .collect::<String>()
+        })
+        .filter(|t| !t.is_empty())
+        .map(|t| format!("{t}*"))
+        .collect();
+    if tokens.is_empty() {
+        None
+    } else {
+        Some(tokens.join(" "))
+    }
 }
 
 // ---- writes (daemon) ----
@@ -185,21 +263,24 @@ pub async fn list_channels(db: &Db) -> Result<Vec<Channel>> {
     .await?)
 }
 
-pub async fn channel_history(
-    db: &Db,
-    channel_id: &str,
-    limit: i64,
-    since: Option<i64>,
-) -> Result<Vec<Message>> {
+pub async fn channel_history(db: &Db, channel_id: &str, page: &Page) -> Result<Vec<Message>> {
+    // NULL-guarded optional filters keep one prepared statement for every combination.
     Ok(sqlx::query_as::<_, Message>(
         "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
          FROM messages
-         WHERE channel_id = ?1 AND ingested_at >= ?2
-         ORDER BY ts DESC LIMIT ?3",
+         WHERE channel_id = ?1
+           AND ingested_at >= ?2
+           AND (?3 IS NULL OR ts < ?3)
+           AND (?4 IS NULL OR ts < ?4)
+           AND (?5 IS NULL OR ts > ?5)
+         ORDER BY ts DESC LIMIT ?6",
     )
     .bind(channel_id)
-    .bind(since.unwrap_or(0))
-    .bind(limit)
+    .bind(page.since.unwrap_or(0))
+    .bind(&page.cursor)
+    .bind(&page.before)
+    .bind(&page.after)
+    .bind(page.limit)
     .fetch_all(db)
     .await?)
 }
@@ -221,9 +302,35 @@ pub async fn search(
     db: &Db,
     query: &str,
     channel_id: Option<&str>,
-    since: Option<i64>,
-    limit: i64,
+    page: &Page,
 ) -> Result<Vec<Message>> {
+    // Prefer FTS5 (ranked, tokenized). Fall back to LIKE if FTS is unavailable or the query has
+    // no usable tokens. Both honor channel + pagination/time filters.
+    if fts_available() {
+        if let Some(m) = fts_match(query) {
+            return Ok(sqlx::query_as::<_, Message>(
+                "SELECT m.id, m.channel_id, m.ts, m.user, m.text, m.thread_ts, m.permalink, m.ingested_at
+                 FROM messages m
+                 JOIN messages_fts f ON f.rowid = m.id
+                 WHERE f.text MATCH ?1
+                   AND (?2 IS NULL OR m.channel_id = ?2)
+                   AND m.ingested_at >= ?3
+                   AND (?4 IS NULL OR m.ts < ?4)
+                   AND (?5 IS NULL OR m.ts < ?5)
+                   AND (?6 IS NULL OR m.ts > ?6)
+                 ORDER BY m.ts DESC LIMIT ?7",
+            )
+            .bind(m)
+            .bind(channel_id)
+            .bind(page.since.unwrap_or(0))
+            .bind(&page.cursor)
+            .bind(&page.before)
+            .bind(&page.after)
+            .bind(page.limit)
+            .fetch_all(db)
+            .await?);
+        }
+    }
     let like = format!("%{}%", query);
     Ok(sqlx::query_as::<_, Message>(
         "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
@@ -231,12 +338,18 @@ pub async fn search(
          WHERE text LIKE ?1
            AND (?2 IS NULL OR channel_id = ?2)
            AND ingested_at >= ?3
-         ORDER BY ts DESC LIMIT ?4",
+           AND (?4 IS NULL OR ts < ?4)
+           AND (?5 IS NULL OR ts < ?5)
+           AND (?6 IS NULL OR ts > ?6)
+         ORDER BY ts DESC LIMIT ?7",
     )
     .bind(like)
     .bind(channel_id)
-    .bind(since.unwrap_or(0))
-    .bind(limit)
+    .bind(page.since.unwrap_or(0))
+    .bind(&page.cursor)
+    .bind(&page.before)
+    .bind(&page.after)
+    .bind(page.limit)
     .fetch_all(db)
     .await?)
 }
@@ -254,12 +367,13 @@ pub async fn list_alerts(db: &Db, since: Option<i64>, unacked_only: bool) -> Res
     .await?)
 }
 
-pub async fn recent_activity(db: &Db, since: Option<i64>) -> Result<Vec<Message>> {
+pub async fn recent_activity(db: &Db, since: Option<i64>, limit: i64) -> Result<Vec<Message>> {
     Ok(sqlx::query_as::<_, Message>(
         "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
-         FROM messages WHERE ingested_at >= ?1 ORDER BY ingested_at DESC LIMIT 100",
+         FROM messages WHERE ingested_at >= ?1 ORDER BY ingested_at DESC LIMIT ?2",
     )
     .bind(since.unwrap_or(0))
+    .bind(limit)
     .fetch_all(db)
     .await?)
 }

@@ -49,6 +49,6 @@ ALERTS=$(sqlite3 "$DB" "select count(*) from alerts;")
 echo "--- mcp read ---"
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_messages","arguments":{"query":"deploy"}}}' \
   | SLACKER_DB="$DB" "$MCP" 2>/dev/null \
-  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);const hits=JSON.parse(r.result.content[0].text);if(hits.length<2){console.error("FAIL: mcp search returned",hits.length);process.exit(1)}console.log("mcp search_messages(deploy):",hits.length,"hits")})'
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);const env=r.result.structuredContent;const n=env&&env.count;if(!(n>=2)){console.error("FAIL: mcp search returned",JSON.stringify(env));process.exit(1)}console.log("mcp search_messages(deploy):",n,"hits, next_cursor="+env.next_cursor)})'
 
 echo "PASS"

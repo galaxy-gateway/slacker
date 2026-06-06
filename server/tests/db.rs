@@ -23,7 +23,9 @@ async fn upsert_dedupes_on_channel_ts() {
     db::upsert_message(&db, "C1", "1.0", "alice", "edited", None, None, "{}")
         .await
         .unwrap();
-    let hist = db::channel_history(&db, "C1", 10, None).await.unwrap();
+    let hist = db::channel_history(&db, "C1", &db::Page::with_limit(10))
+        .await
+        .unwrap();
     assert_eq!(hist.len(), 1);
     assert_eq!(hist[0].text, "edited");
 }
@@ -54,27 +56,55 @@ async fn search_is_substring_and_channel_scoped() {
     db::upsert_message(&db, "C2", "1.0", "b", "deploy elsewhere", None, None, "")
         .await
         .unwrap();
+    let p = db::Page::with_limit(10);
+    assert_eq!(db::search(&db, "deploy", None, &p).await.unwrap().len(), 2);
     assert_eq!(
-        db::search(&db, "deploy", None, None, 10)
-            .await
-            .unwrap()
-            .len(),
-        2
-    );
-    assert_eq!(
-        db::search(&db, "deploy", Some("C1"), None, 10)
+        db::search(&db, "deploy", Some("C1"), &p)
             .await
             .unwrap()
             .len(),
         1
     );
-    assert_eq!(
-        db::search(&db, "absent", None, None, 10)
+    assert_eq!(db::search(&db, "absent", None, &p).await.unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn fts_prefix_and_pagination() {
+    let (_d, db) = fresh().await;
+    for (n, txt) in [
+        ("1.0", "deploying the release"),
+        ("2.0", "deploy approved"),
+        ("3.0", "unrelated chatter"),
+    ] {
+        db::upsert_message(&db, "C1", n, "a", txt, None, None, "")
             .await
-            .unwrap()
-            .len(),
-        0
-    );
+            .unwrap();
+    }
+    // Prefix match: "deploy" should hit both "deploying" and "deploy" (FTS) or substring (fallback).
+    let hits = db::search(&db, "deploy", None, &db::Page::with_limit(50))
+        .await
+        .unwrap();
+    assert_eq!(hits.len(), 2);
+    // Pagination: limit 1 returns newest; cursor to its ts returns the next-older.
+    let pg1 = db::search(&db, "deploy", None, &db::Page::with_limit(1))
+        .await
+        .unwrap();
+    assert_eq!(pg1.len(), 1);
+    let cur = pg1[0].ts.clone();
+    let pg2 = db::search(
+        &db,
+        "deploy",
+        None,
+        &db::Page {
+            limit: 1,
+            cursor: Some(cur.clone()),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(pg2.len(), 1);
+    assert!(pg2[0].ts < cur, "cursor should advance to older messages");
 }
 
 #[tokio::test]

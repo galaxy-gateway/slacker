@@ -88,20 +88,25 @@ fn tool_defs() -> Value {
         {
             "name": "list_channels",
             "description": "List Slack channels Slacker has observed, most-recently-seen first.",
-            "inputSchema": { "type": "object", "properties": {} }
+            "inputSchema": { "type": "object", "properties": {} },
+            "outputSchema": list_output_schema()
         },
         {
             "name": "get_channel_history",
-            "description": "Recent messages in a channel (by id or name), newest first.",
+            "description": "Recent messages in a channel (by id or name), newest first. Paginate with `cursor` (pass the previous response's next_cursor).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "channel": { "type": "string", "description": "channel id or name" },
-                    "limit": { "type": "integer", "default": 50 },
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" },
+                    "cursor": { "type": "string", "description": "next_cursor from a prior page (ts); returns older messages" },
+                    "before": { "type": "string", "description": "only messages with ts < this (message-time bound)" },
+                    "after": { "type": "string", "description": "only messages with ts > this" },
                     "since": { "type": "integer", "description": "unix epoch; only messages ingested at/after" }
                 },
                 "required": ["channel"]
-            }
+            },
+            "outputSchema": list_output_schema()
         },
         {
             "name": "get_thread",
@@ -113,21 +118,26 @@ fn tool_defs() -> Value {
                     "thread_ts": { "type": "string" }
                 },
                 "required": ["channel", "thread_ts"]
-            }
+            },
+            "outputSchema": list_output_schema()
         },
         {
             "name": "search_messages",
-            "description": "Substring search over stored message text, optionally scoped to a channel.",
+            "description": "Full-text search (FTS5, prefix-matched tokens; falls back to substring) over stored message text, optionally scoped to a channel. Supports pagination + time bounds.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "query": { "type": "string" },
-                    "channel": { "type": "string" },
-                    "since": { "type": "integer" },
-                    "limit": { "type": "integer", "default": 50 }
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" },
+                    "cursor": { "type": "string", "description": "next_cursor from a prior page (ts)" },
+                    "before": { "type": "string" },
+                    "after": { "type": "string" },
+                    "since": { "type": "integer", "description": "unix epoch ingested_at lower bound" }
                 },
                 "required": ["query"]
-            }
+            },
+            "outputSchema": list_output_schema()
         },
         {
             "name": "list_alerts",
@@ -138,17 +148,35 @@ fn tool_defs() -> Value {
                     "since": { "type": "integer" },
                     "unacknowledged_only": { "type": "boolean", "default": false }
                 }
-            }
+            },
+            "outputSchema": list_output_schema()
         },
         {
             "name": "get_recent_activity",
             "description": "Most recently ingested messages across all channels.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "since": { "type": "integer" } }
-            }
+                "properties": {
+                    "since": { "type": "integer" },
+                    "limit": { "type": "integer", "default": 100, "description": "1-1000" }
+                }
+            },
+            "outputSchema": list_output_schema()
         }
     ])
+}
+
+/// Shared output schema: every tool returns `{ items: [...], count, next_cursor }`.
+fn list_output_schema() -> Value {
+    json!({
+        "type": "object",
+        "properties": {
+            "items": { "type": "array" },
+            "count": { "type": "integer" },
+            "next_cursor": { "type": ["string", "null"], "description": "pass as `cursor` for the next page; null when no more" }
+        },
+        "required": ["items", "count"]
+    })
 }
 
 async fn handle_tool_call(db: &Db, id: Option<Value>, req: &Value) -> Value {
@@ -157,10 +185,12 @@ async fn handle_tool_call(db: &Db, id: Option<Value>, req: &Value) -> Value {
     let args = params.get("arguments").cloned().unwrap_or(json!({}));
 
     match dispatch(db, name, &args).await {
+        // Return both a text block (human/fallback) and structuredContent (typed JSON) per #17.
         Ok(value) => ok(
             id,
             json!({
-                "content": [ { "type": "text", "text": serde_json::to_string_pretty(&value).unwrap_or_default() } ]
+                "content": [ { "type": "text", "text": serde_json::to_string_pretty(&value).unwrap_or_default() } ],
+                "structuredContent": value
             }),
         ),
         Err(e) => ok(
@@ -179,22 +209,21 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
     let b = |k: &str| args.get(k).and_then(|v| v.as_bool()).unwrap_or(false);
 
     match name {
-        "list_channels" => Ok(json!(db::list_channels(db).await?)),
+        "list_channels" => Ok(envelope(db::list_channels(db).await?, None)),
 
         "get_channel_history" => {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
-            let limit = i("limit").unwrap_or(50).clamp(1, 1000);
-            Ok(json!(
-                db::channel_history(db, &id, limit, i("since")).await?
-            ))
+            let page = page_from(args, 50);
+            let rows = db::channel_history(db, &id, &page).await?;
+            Ok(messages_envelope(rows, page.limit))
         }
 
         "get_thread" => {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
             let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
-            Ok(json!(db::thread(db, &id, &thread_ts).await?))
+            Ok(envelope(db::thread(db, &id, &thread_ts).await?, None))
         }
 
         "search_messages" => {
@@ -203,18 +232,53 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
                 Some(c) => db::resolve_channel(db, &c).await?,
                 None => None,
             };
-            let limit = i("limit").unwrap_or(50).clamp(1, 1000);
-            Ok(json!(
-                db::search(db, &query, channel_id.as_deref(), i("since"), limit).await?
+            let page = page_from(args, 50);
+            let rows = db::search(db, &query, channel_id.as_deref(), &page).await?;
+            Ok(messages_envelope(rows, page.limit))
+        }
+
+        "list_alerts" => Ok(envelope(
+            db::list_alerts(db, i("since"), b("unacknowledged_only")).await?,
+            None,
+        )),
+
+        "get_recent_activity" => {
+            let limit = i("limit").unwrap_or(100).clamp(1, 1000);
+            Ok(envelope(
+                db::recent_activity(db, i("since"), limit).await?,
+                None,
             ))
         }
 
-        "list_alerts" => Ok(json!(
-            db::list_alerts(db, i("since"), b("unacknowledged_only")).await?
-        )),
-
-        "get_recent_activity" => Ok(json!(db::recent_activity(db, i("since")).await?)),
-
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
     }
+}
+
+/// Build a `db::Page` from common pagination/time args.
+fn page_from(args: &Value, default_limit: i64) -> db::Page {
+    let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|x| x.to_string());
+    let i = |k: &str| args.get(k).and_then(|v| v.as_i64());
+    db::Page {
+        limit: i("limit").unwrap_or(default_limit).clamp(1, 1000),
+        cursor: s("cursor"),
+        before: s("before"),
+        after: s("after"),
+        since: i("since"),
+    }
+}
+
+/// Wrap any serializable list as `{items, count, next_cursor}`.
+fn envelope<T: serde::Serialize>(items: Vec<T>, next_cursor: Option<String>) -> Value {
+    let count = items.len();
+    json!({ "items": items, "count": count, "next_cursor": next_cursor })
+}
+
+/// Message list envelope with a `next_cursor` (the last row's `ts`) when the page was full.
+fn messages_envelope(rows: Vec<slacker::models::Message>, limit: i64) -> Value {
+    let next = if rows.len() as i64 == limit {
+        rows.last().map(|m| m.ts.clone())
+    } else {
+        None
+    };
+    envelope(rows, next)
 }

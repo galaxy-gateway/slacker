@@ -44,6 +44,7 @@ Put these in `~/.sqliterc` to make them the default.
 | `reactions` | `channel_id`, `ts`, `emoji`, `user`, `count` | PK = `(channel_id, ts, emoji, user)` |
 | `alert_rules` | `kind`, `pattern`, `channel_filter`, `enabled` | `kind` ∈ keyword/regex/mention/channel/reaction |
 | `alerts` | `rule_id`, `channel_id`, `ts`, `summary`, `matched_at`, `acknowledged` | `matched_at` = unix epoch seconds |
+| `messages_fts` | `text` (FTS5 virtual table) | full-text index over `messages.text`, kept in sync by triggers; query with `MATCH`. Falls back to `LIKE` if FTS5 is unavailable |
 
 ### Timestamp notes
 
@@ -79,10 +80,13 @@ ORDER BY ts ASC;
 
 ### Search message text
 ```sql
-SELECT channel_id, user, text
-FROM messages
-WHERE text LIKE '%deploy%'
-ORDER BY ts DESC LIMIT 50;
+-- substring (always works)
+SELECT channel_id, user, text FROM messages WHERE text LIKE '%deploy%' ORDER BY ts DESC LIMIT 50;
+
+-- full-text (FTS5; prefix match, ranked) — same index the MCP search_messages tool uses
+SELECT m.channel_id, m.user, m.text
+FROM messages m JOIN messages_fts f ON f.rowid = m.id
+WHERE f.text MATCH 'deploy*' ORDER BY rank LIMIT 50;
 ```
 
 ### Messages mentioning someone
