@@ -94,3 +94,9 @@ forwarded to the active Slack tab's content script.
 ```json
 { "type": "command", "data": { "id": 1, "action": "ping", "args": {} } }
 ```
+Known `action`s: `ping`; the write actions `send_message` / `reply_in_thread` / `add_reaction` /
+`mark_read` (#23/#24); and `scrape_thread` (#32) — `args: { channel_id, thread_ts }` — which opens
+the thread's pane and pushes a fresh `thread` frame, then replies `{ scraped: N, thread_ts }`. The
+daemon drives `scrape_thread` for every subscribed thread on a timer when `SLACKER_RESCRAPE_SECS`
+is set (off by default, since opening a thread marks it read in Slack), and on demand via the
+`scrape_thread` MCP tool.

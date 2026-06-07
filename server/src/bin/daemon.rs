@@ -103,6 +103,32 @@ impl State {
         Ok(safety::evaluate(channel, text, &cfg, recent))
     }
 
+    /// Headless re-scrape pass (#32): ask the extension to open + scrape every subscribed thread,
+    /// so replies added while the pane was closed get captured. Best-effort — skips when no Slack
+    /// tab is connected, and tolerates per-thread failures (a thread whose root is not currently
+    /// rendered). Returned THREAD frames flow back through normal ingest and refresh the registry.
+    async fn rescrape_subscribed(&self) {
+        if self.ext_tx.lock().await.is_none() {
+            return; // no extension connected; nothing to drive
+        }
+        let threads = match db::subscribed_threads(&self.db).await {
+            Ok(t) => t,
+            Err(e) => {
+                tracing::warn!(error = %e, "rescrape: subscribed_threads query failed");
+                return;
+            }
+        };
+        tracing::info!(count = threads.len(), "rescrape: sweeping subscribed threads");
+        for t in threads {
+            let args = json!({ "channel_id": t.channel_id, "thread_ts": t.root_ts });
+            if let Err(e) = self.dispatch_command("scrape_thread", args).await {
+                tracing::debug!(thread = %t.root_ts, error = %e, "rescrape: thread skipped");
+            }
+            // Gentle cadence so we never hammer the live tab.
+            tokio::time::sleep(Duration::from_secs(2)).await;
+        }
+    }
+
     /// Mark a thread seen (#33). MCP resolves the channel to an id and relays here via the control
     /// socket so the daemon stays the only writer.
     async fn mark_thread_seen(&self, args: Value) -> Result<Value> {
@@ -281,6 +307,25 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             if let Err(e) = control::serve(sock, handler).await {
                 tracing::error!(error = %e, "control socket server stopped");
+            }
+        });
+    }
+
+    // Periodic thread re-scrape (#32). Off by default — opening a thread pane marks it read in
+    // Slack, so this is opt-in via SLACKER_RESCRAPE_SECS (seconds; 0 or unset = disabled).
+    let rescrape_secs: u64 = std::env::var("SLACKER_RESCRAPE_SECS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(0);
+    if rescrape_secs > 0 {
+        let st = state.clone();
+        tracing::info!(every_secs = rescrape_secs, "thread re-scrape scheduler enabled");
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(rescrape_secs));
+            tick.tick().await; // consume the immediate first tick
+            loop {
+                tick.tick().await;
+                st.rescrape_subscribed().await;
             }
         });
     }

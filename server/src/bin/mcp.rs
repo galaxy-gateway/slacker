@@ -343,6 +343,19 @@ fn tool_defs() -> Value {
                 "required": ["channel", "thread_ts"]
             },
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "scrape_thread",
+            "description": "Ask the live Slack tab to open a thread and scrape its replies into the DB (#32), then read them back with get_thread. Best-effort: only works when the thread root is rendered in the current view, and opening the thread marks it read in Slack.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "thread_ts": { "type": "string", "description": "thread root ts" }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
         }
     ])
 }
@@ -560,6 +573,19 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             control::call(
                 "mark_thread_seen",
+                json!({ "channel_id": id, "thread_ts": thread_ts }),
+            )
+            .await
+        }
+
+        // Headless thread re-scrape (#32): relay to the extension via the daemon (the generic
+        // command path); the resulting THREAD frame is ingested normally.
+        "scrape_thread" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "scrape_thread",
                 json!({ "channel_id": id, "thread_ts": thread_ts }),
             )
             .await

@@ -33,6 +33,10 @@ const SLACKER_SELECTORS = {
   // Thread pane (right-hand "flexpane")
   threadPane: '[data-qa="threads_flexpane"], [data-qa="flexpane__content"]',
   threadRootTsAttr: 'data-thread-ts',
+  // The "N replies" reply bar on a root message — clicked to open its thread pane for headless
+  // re-scrape (#32). Best-effort; verify against live Slack.
+  threadReplyBar:
+    '[data-qa="reply_bar_view_thread"], [data-qa="thread_message_reply_bar"], [data-qa="reply_bar"], .c-message__reply_bar, .p-threads_view_load_newer',
 
   // Channel header — used to derive the current channel name/id.
   channelHeaderName: '[data-qa="channel_name"], .p-view_header__channel_title',

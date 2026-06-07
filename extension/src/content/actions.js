@@ -7,7 +7,12 @@
 
 (function () {
   const S = globalThis.SLACKER_SELECTORS;
+  const P = globalThis.SLACKER_PROTOCOL;
+  const T = globalThis.SlackerThread;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  // Only write actions need the in-page confirm; reads/scrapes (#32) run silently.
+  const WRITE_ACTIONS = new Set(["send_message", "reply_in_thread", "add_reaction", "mark_read"]);
 
   function confirmAction(action, a) {
     // Server-authoritative bypass (#22): the daemon sets skip_confirm from the write policy.
@@ -95,6 +100,42 @@
     return { reacted: a.emoji };
   }
 
+  // Find a rendered message container by its ts (matches the timestamp link's data-ts).
+  function findMessageByTs(ts) {
+    for (const c of document.querySelectorAll(S.messageContainer)) {
+      const link = c.querySelector(S.timestampLink);
+      if (link && link.getAttribute(S.timestampTsAttr) === ts) return c;
+    }
+    return null;
+  }
+
+  // Headless thread re-scrape (#32): open the thread pane for a subscribed thread, scrape it, and
+  // push a THREAD frame. Best-effort and DOM-fragile — only works when the root message is rendered
+  // in the current view (cross-channel positioning is the rotator's job, #47).
+  async function scrapeThread(a) {
+    const ts = a.thread_ts;
+    if (!ts) throw new Error("scrape_thread requires thread_ts");
+    const root = findMessageByTs(ts);
+    if (!root) throw new Error("thread root not rendered in the current view");
+    const opener = root.querySelector(S.threadReplyBar) || document.querySelector(S.threadReplyBar);
+    if (!opener) throw new Error("no reply bar to open the thread (selector may be stale)");
+    opener.click();
+    await sleep(700); // let the flexpane render + thread-reader observe
+    const thread = T.scrapeThreadPane();
+    if (!thread) throw new Error("thread pane did not render");
+    // Send through the same path the scraper uses; the daemon ingests + refreshes the registry.
+    try {
+      chrome.runtime.sendMessage({ type: P.THREAD, data: thread });
+    } catch (e) {
+      /* SW asleep; it will pull later */
+    }
+    // Close the pane to restore the user's view.
+    document.body.dispatchEvent(
+      new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true })
+    );
+    return { scraped: thread.replies.length, thread_ts: ts };
+  }
+
   async function markRead(_a) {
     // Slack marks the focused channel read on Escape. Best-effort + unreliable.
     const list = document.querySelector(S.messageList) || document.body;
@@ -109,6 +150,7 @@
     reply_in_thread: replyInThread,
     add_reaction: addReaction,
     mark_read: markRead,
+    scrape_thread: scrapeThread,
   };
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
@@ -121,7 +163,7 @@
     }
     (async () => {
       try {
-        if (!confirmAction(action, args || {})) {
+        if (WRITE_ACTIONS.has(action) && !confirmAction(action, args || {})) {
           sendResponse({ ok: false, error: "user declined in-page confirmation" });
           return;
         }

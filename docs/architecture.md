@@ -58,7 +58,11 @@ the same relay.
   from the authoritative `messages` table so it stays correct under partial scrapes. When an alert
   fires on a message/reply/reaction the daemon auto-follows its thread (#31) — `auto_follow`
   subscribes the root (`thread_root` resolves reply→`thread_ts`, top-level→`ts`). `subscribed` is
-  the re-scrape work-list (`db::subscribed_threads`) for headless capture (#32). Thread state (#33)
+  the re-scrape work-list (`db::subscribed_threads`) for headless capture (#32) — the daemon relays
+  a `scrape_thread` command per subscribed thread (on a timer gated by `SLACKER_RESCRAPE_SECS`, off
+  by default since opening a thread marks it read, and on demand via the `scrape_thread` MCP tool);
+  the extension opens the root's reply bar, scrapes the pane, and pushes a `thread` frame that
+  refreshes the registry. Thread state (#33)
   is exposed via MCP: `list_threads`/`get_thread` are registry-backed and return `resolved` (a
   heuristic — a check-mark reaction on the root), `new_reply_count` (replies newer than
   `last_seen_ts`), `subscribed`, and participants. Agents clear the unread count with the
