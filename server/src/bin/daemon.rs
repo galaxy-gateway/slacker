@@ -40,6 +40,9 @@ const CONFIRM_TIMEOUT: Duration = Duration::from_secs(180);
 /// Budget for a file download (#35): fetch + base64 round-trip can take longer than a DOM op.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 
+/// Budget for a navigate (#9): may scroll the virtualized sidebar to find the channel.
+const NAVIGATE_TIMEOUT: Duration = Duration::from_secs(45);
+
 /// Cap on a single downloaded file (#35), override via SLACKER_MAX_DOWNLOAD_BYTES. Default 10 MiB —
 /// the bytes ride the WS as base64, so keep it modest.
 fn max_download_bytes() -> usize {
@@ -385,6 +388,12 @@ async fn main() -> Result<()> {
                     "download_file" => st.download_file(args).await,
                     // Channel-wide thread sweep (#32): fire-and-forget, results stream via ingest.
                     "scrape_channel_threads" => st.scrape_channel_threads(args).await,
+                    // Navigate the live tab (#9): may scroll the sidebar to find the channel, so
+                    // give it a longer budget than a plain DOM op.
+                    "navigate" => {
+                        st.dispatch_command_timeout("navigate", args, NAVIGATE_TIMEOUT)
+                            .await
+                    }
                     // Everything else relays straight to the extension (#9).
                     _ => st.dispatch_command(&action, args).await,
                 }

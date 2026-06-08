@@ -186,4 +186,7 @@
       rotateTo(msg.stop, msg.dwellMs);
     }
   });
+
+  // Exposed so the navigate command (actions.js) can drive the tab on demand.
+  globalThis.SlackerRotator = { navigateTo, scrollToBottom };
 })();

@@ -358,6 +358,18 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
         },
         {
+            "name": "navigate",
+            "description": "Navigate the live Slack tab to a channel (by id or name) and scroll to the newest messages so they get scraped (#9). Drives Slack's client-side routing — no reload. Use before get_channel_history/scrape_channel_threads when the channel is not already open. Note: this changes what the Slack tab is showing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" }
+                },
+                "required": ["channel"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
+        },
+        {
             "name": "scrape_channel_threads",
             "description": "Sweep the OPEN channel and scrape every thread's replies (#32) — the channel list never renders reply content, so this opens each thread pane in turn. The channel must be open in the live Slack tab. WARNING: opening threads marks them read in Slack. Returns { threads, scrolls }.",
             "inputSchema": {
@@ -643,6 +655,16 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
                 json!({ "channel_id": id, "thread_ts": thread_ts }),
             )
             .await
+        }
+
+        // Navigate the live Slack tab to a channel (#9). Resolve to an id, pass the original token
+        // as a name fallback for the sidebar match, and relay to the extension.
+        "navigate" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let id = db::resolve_channel(db, &channel)
+                .await?
+                .unwrap_or_else(|| channel.clone());
+            control::call("navigate", json!({ "channel_id": id, "name": channel })).await
         }
 
         // Sweep all threads in the open channel (#32). Relays to the extension, which scrolls the

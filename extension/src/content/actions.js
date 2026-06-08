@@ -204,6 +204,17 @@
     return await sweep();
   }
 
+  // Navigate the live Slack tab to a channel on command (agent-driven). Reuses the rotator's
+  // client-side nav + scroll-to-bottom so the newest messages render and get scraped.
+  async function navigate(a) {
+    const R = globalThis.SlackerRotator;
+    if (!R) throw new Error("rotator module not loaded");
+    const r = await R.navigateTo({ channel_id: a.channel_id, name: a.name });
+    if (!r.ok) throw new Error(r.reason || "navigation failed");
+    await R.scrollToBottom();
+    return { navigated: true, channel_id: T.parseChannelId() };
+  }
+
   const HANDLERS = {
     send_message: sendMessage,
     reply_in_thread: replyInThread,
@@ -211,6 +222,7 @@
     mark_read: markRead,
     scrape_thread: scrapeThread,
     scrape_channel_threads: scrapeChannelThreads,
+    navigate: navigate,
   };
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
