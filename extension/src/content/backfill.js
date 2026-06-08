@@ -77,8 +77,9 @@
       if (!ts || seen.has(ts)) continue;
       seen.add(ts);
       bar.click();
-      await sleep(700); // let the flexpane render + thread-reader observe
-      const thread = T.scrapeThreadPane();
+      await sleep(700); // let the flexpane render
+      // Scroll the (virtualized) pane and collect every reply, not just the first window.
+      const thread = await T.scrapeThreadPaneFull();
       if (thread) {
         try {
           chrome.runtime.sendMessage({ type: P.THREAD, data: thread });

@@ -3,6 +3,7 @@
 
 (function () {
   const S = globalThis.SLACKER_SELECTORS;
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
   function realChannelId(id) {
     // Slack channel/group/DM ids: C…/G…/D…. Aggregated views (threads, activity, later) put a word
@@ -157,6 +158,62 @@
     return { channel_id, channel_name, thread_ts, replies };
   }
 
+  // The thread flexpane's own scroll element — the pane is virtualized, so only a window of replies
+  // is mounted at a time. Prefer known scroll containers, then any overflow descendant.
+  function paneScroller(pane) {
+    if (pane.scrollHeight > pane.clientHeight + 1) return pane;
+    const cands = pane.querySelectorAll(
+      '.c-scrollbar__hider, .c-virtual_list__scroll_container, [data-qa="slack_kit_list"]'
+    );
+    for (const el of cands) if (el.scrollHeight > el.clientHeight + 1) return el;
+    for (const el of pane.querySelectorAll("*")) {
+      if (el.scrollHeight > el.clientHeight + 1) {
+        const oy = getComputedStyle(el).overflowY;
+        if (oy === "auto" || oy === "scroll") return el;
+      }
+    }
+    return null;
+  }
+
+  // Scrape the WHOLE open thread, not just the rendered window: scroll the pane top→bottom and
+  // union every reply seen (deduped by ts). Async + scrolls, so only deliberate scrapers use it —
+  // the passive observer keeps calling scrapeThreadPane (current window) to avoid moving the pane.
+  async function scrapeThreadPaneFull() {
+    const pane = document.querySelector(S.threadPane);
+    if (!pane) return null;
+    const byTs = new Map();
+    let base = null;
+    const collect = () => {
+      const t = scrapeThreadPane();
+      if (t) {
+        base = t;
+        for (const r of t.replies) byTs.set(r.ts, r);
+      }
+    };
+    collect();
+    const sc = paneScroller(pane);
+    if (sc) {
+      sc.scrollTop = 0;
+      await sleep(350);
+      collect();
+      for (let i = 0; i < 50; i++) {
+        const before = sc.scrollTop;
+        sc.scrollTop = before + Math.round(sc.clientHeight * 0.85);
+        await sleep(350);
+        collect();
+        if (sc.scrollTop === before) break; // reached the bottom
+      }
+    }
+    if (!base || byTs.size === 0) return null;
+    const replies = [...byTs.values()].sort((a, b) => (a.ts < b.ts ? -1 : a.ts > b.ts ? 1 : 0));
+    return {
+      channel_id: base.channel_id,
+      channel_name: base.channel_name,
+      thread_ts: replies[0].ts, // oldest = root
+      replies,
+    };
+  }
+
   globalThis.SlackerThread = {
     parseChannelId,
     channelOf,
@@ -168,5 +225,6 @@
     reactionsOf,
     filesOf,
     scrapeThreadPane,
+    scrapeThreadPaneFull,
   };
 })();

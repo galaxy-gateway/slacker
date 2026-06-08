@@ -167,8 +167,9 @@
     const opener = root.querySelector(S.threadReplyBar) || document.querySelector(S.threadReplyBar);
     if (!opener) throw new Error("no reply bar to open the thread (selector may be stale)");
     opener.click();
-    await sleep(700); // let the flexpane render + thread-reader observe
-    const thread = T.scrapeThreadPane();
+    await sleep(700); // let the flexpane render
+    // Scroll the (virtualized) pane and collect every reply, not just the first window.
+    const thread = await T.scrapeThreadPaneFull();
     if (!thread) throw new Error("thread pane did not render");
     // Send through the same path the scraper uses; the daemon ingests + refreshes the registry.
     try {

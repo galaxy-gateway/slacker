@@ -12,8 +12,11 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
   commit message in a code block for the user to edit and commit manually.
 - Include the new version in the subject (e.g. `(v0.2.0)`) and reference the relevant issues
   (`Closes #N`) in the body.
-- NEVER include double quotes (`"`) or escape characters in the commit message. Rephrase to avoid
-  quoting; refer to code/identifiers in plain text or with backticks, never `"..."`.
+- NEVER put a double-quote character (`"`) anywhere in the recommended commit message — not in the
+  subject, not in the body, not even inside a DOM selector or attribute (write
+  `data-qa=channel-sidebar-channel`, not `data-qa="channel-sidebar-channel"`). No escape characters
+  either. This is absolute: scan the whole message before presenting it and strip every `"`.
+  Refer to code/identifiers in plain text or with backticks, never with `"..."`.
 
 ## Commands
 `make` (self-documenting — `make help` lists all targets). Run from repo root.
