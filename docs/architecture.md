@@ -49,6 +49,17 @@ the same relay.
   an outbound queue. A dropped socket is normal and self-heals.
 - **Single connection.** The SW is the only WS owner even with multiple Slack tabs; content scripts
   only message the SW. Avoids N sockets per N tabs.
+- **Channel rotator (#47).** Slack web only mounts the open channel's message list, so multi-channel
+  coverage otherwise means keeping N tabs open. The rotator drives ONE dedicated background Slack
+  tab through a watch-list (`slackerWatchlist` in `chrome.storage`), one stop per keepalive tick.
+  The SW (`rotateTick`) reads config fresh from storage each tick (resumable across SW death),
+  picks a Slack tab that is **not** the user's focused tab (never hijacks live navigation), and
+  messages `content/rotator.js`, which client-side-navigates by clicking the sidebar channel link
+  (no full reload, so the scraper survives) and dwells so `scraper.js` ingests the rendered window.
+  Thread capture rides the separate `scrape_thread` path (#32). **Read-state caveat:** navigating
+  into a channel marks it read in Slack — so the rotator is off by default and opt-in via the popup,
+  with the side effect surfaced there. New sidebar selectors live in `selectors.js`; the cursor is
+  `slackerRotatorCursor`.
 - **Timestamps.** Slack message `ts` (e.g. `1717600001.002`) is the stable per-message key and the
   thread root id. `UNIQUE(channel_id, ts)` dedupes re-scrapes; upserts refresh text/reactions.
 - **Thread registry (#30).** Threads are first-class rows in the `threads` table

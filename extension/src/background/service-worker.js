@@ -161,6 +161,52 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
   return false;
 });
 
+// --- Channel/thread rotator (#47) ---
+// Drive ONE dedicated background Slack tab through the watch-list, one stop per keepalive tick.
+// All state lives in chrome.storage so a service-worker death mid-cycle resumes cleanly. Config is
+// read fresh each tick (no in-memory mirror) for the same reason.
+const getLocal = (keys) => new Promise((r) => chrome.storage.local.get(keys, r));
+const setLocal = (obj) => new Promise((r) => chrome.storage.local.set(obj, r));
+const querySlackTabs = () =>
+  new Promise((r) =>
+    chrome.tabs.query({ url: ["https://app.slack.com/*", "https://*.slack.com/*"] }, (t) => r(t || []))
+  );
+const focusedTabId = () =>
+  new Promise((r) =>
+    chrome.tabs.query({ active: true, lastFocusedWindow: true }, (t) => r(t && t[0] ? t[0].id : null))
+  );
+
+// Pick a Slack tab that is NOT the user's focused tab, so we never hijack their live navigation.
+// If the only Slack tab is the focused one, return null and skip this tick.
+async function pickScraperTab() {
+  const tabs = await querySlackTabs();
+  if (!tabs.length) return null;
+  const focused = await focusedTabId();
+  return tabs.find((t) => t.id !== focused) || null;
+}
+
+async function rotateTick() {
+  const cfg = await getLocal([
+    "slackerRotatorEnabled",
+    "slackerWatchlist",
+    "slackerRotatorCursor",
+    "slackerRotatorDwellMs",
+  ]);
+  if (!cfg.slackerRotatorEnabled) return;
+  const list = cfg.slackerWatchlist || [];
+  if (!list.length) return;
+  const tab = await pickScraperTab();
+  if (!tab) return; // only the focused tab is open — skip rather than hijack it
+  const n = list.length;
+  const cursor = ((((cfg.slackerRotatorCursor ?? -1) + 1) % n) + n) % n;
+  await setLocal({ slackerRotatorCursor: cursor });
+  chrome.tabs.sendMessage(
+    tab.id,
+    { cmd: "rotateTo", stop: list[cursor], dwellMs: cfg.slackerRotatorDwellMs || 8000 },
+    () => void chrome.runtime.lastError
+  );
+}
+
 // Keepalive: fire every 25s to wake the worker and ensure the socket is up.
 chrome.alarms.create("slacker-keepalive", { periodInMinutes: 0.4167 });
 chrome.alarms.onAlarm.addListener((alarm) => {
@@ -170,6 +216,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     try {
       ws.send(JSON.stringify({ type: P.PING }));
     } catch {}
+  rotateTick(); // fire-and-forget; no-op unless the rotator is enabled
 });
 
 // Load persisted rules + write policy then connect on startup/install.

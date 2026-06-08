@@ -63,6 +63,31 @@
     "clientH=" + scroller.clientHeight,
     "scrollTop=" + scroller.scrollTop
   );
+
+  // --- rotator (#47): sidebar channel-link probe ---
+  // Reports how many sidebar rows are found and a sample of their hrefs, so the sidebarChannelLink
+  // selector can be tuned. Replace SAMPLE_ID with a channel id from the route above to test directly.
+  var SAMPLE_ID = (location.pathname.match(/\/client\/[^/]+\/([^/]+)/) || [])[1] || "";
+  var rows = document.querySelectorAll(
+    '[data-qa^="channel-sidebar-channel"], [role="treeitem"], .p-channel_sidebar__channel'
+  );
+  console.log("sidebar rows matched:", rows.length);
+  console.log(
+    "current-channel link by id:",
+    !!document.querySelector(
+      '[data-qa="channel-sidebar-channel-' +
+        SAMPLE_ID +
+        '"], [data-qa="channel_sidebar_name_' +
+        SAMPLE_ID +
+        '"], a[href$="/' +
+        SAMPLE_ID +
+        '"]'
+    )
+  );
+  Array.prototype.slice.call(rows, 0, 3).forEach(function (row, i) {
+    var a = row.closest("a") || row.querySelector("a");
+    console.log("sidebar[" + i + "]", "text=" + (row.textContent || "").trim().slice(0, 24), "href=" + (a && a.getAttribute("href")));
+  });
   var before = scroller.scrollTop;
   scroller.scrollTop = Math.max(0, before - 400);
   setTimeout(function () {

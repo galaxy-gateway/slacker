@@ -169,9 +169,56 @@ chrome.storage.local.get(["slackerWriteConfig"], (r) => {
   wRate.value = c.rate_per_min ?? 10;
 });
 
+// --- Channel rotator (#47) ---
+const rEnabled = document.getElementById("r-enabled");
+const rWatchlist = document.getElementById("r-watchlist");
+const rDwell = document.getElementById("r-dwell");
+const rStatus = document.getElementById("r-status");
+
+function parseWatchlist(text) {
+  // One channel id or name per line. Ids (C…/G…/D…) keep their own name; names store as-is.
+  return text
+    .split("\n")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((tok) => ({ channel_id: tok, name: tok }));
+}
+
+function pushRotatorConfig() {
+  chrome.storage.local.set({
+    slackerRotatorEnabled: rEnabled.checked,
+    slackerWatchlist: parseWatchlist(rWatchlist.value),
+    slackerRotatorDwellMs: (parseInt(rDwell.value, 10) || 8) * 1000,
+  });
+}
+
+[rEnabled, rWatchlist, rDwell].forEach((el) => el.addEventListener("change", pushRotatorConfig));
+
+chrome.storage.local.get(
+  ["slackerRotatorEnabled", "slackerWatchlist", "slackerRotatorDwellMs"],
+  (r) => {
+    rEnabled.checked = !!r.slackerRotatorEnabled;
+    rWatchlist.value = (r.slackerWatchlist || []).map((s) => s.channel_id).join("\n");
+    rDwell.value = (r.slackerRotatorDwellMs || 8000) / 1000;
+  }
+);
+
+function refreshRotator() {
+  chrome.storage.local.get(["slackerRotatorLast", "slackerRotatorEnabled"], (r) => {
+    if (!r.slackerRotatorEnabled) {
+      rStatus.textContent = "idle";
+      return;
+    }
+    const last = r.slackerRotatorLast;
+    rStatus.textContent = last ? `${last.phase}: ${last.name}` : "cycling…";
+  });
+}
+
 refreshStatus();
 refreshBackfill();
+refreshRotator();
 setInterval(() => {
   refreshStatus();
   refreshBackfill();
+  refreshRotator();
 }, 1000);
