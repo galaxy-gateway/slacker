@@ -370,6 +370,34 @@ fn tool_defs() -> Value {
                 "required": ["channel", "ts"]
             },
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
+        },
+        {
+            "name": "list_files",
+            "description": "Files/snippets attached to messages in a channel (#36), newest first. Each: ts (the message it is on), name, url, mimetype, thumb_url, is_snippet, local_path (set once downloaded). Use download_file with the channel + ts to fetch bytes.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" }
+                },
+                "required": ["channel"]
+            },
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
+        },
+        {
+            "name": "get_file",
+            "description": "File attachments on a specific message (#36), by channel + ts. Same fields as list_files. Message reads (get_channel_history/get_thread/search_messages) also include a files[] array inline.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "ts": { "type": "string", "description": "the message ts" }
+                },
+                "required": ["channel", "ts"]
+            },
+            "outputSchema": list_output_schema(),
+            "annotations": read_only()
         }
     ])
 }
@@ -434,7 +462,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             let page = page_from(args, 50);
             let rows = db::channel_history(db, &id, &page).await?;
-            Ok(messages_envelope(rows, page.limit))
+            Ok(messages_envelope_with_files(db, rows, page.limit).await)
         }
 
         "get_thread" => {
@@ -443,7 +471,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             let messages = db::thread(db, &id, &thread_ts).await?;
             let state = db::thread_state(db, &id, &thread_ts).await?;
-            Ok(json!({ "state": state, "messages": messages }))
+            Ok(json!({ "state": state, "messages": attach_files(db, messages).await }))
         }
 
         "search_messages" => {
@@ -454,7 +482,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             };
             let page = page_from(args, 50);
             let rows = db::search(db, &query, channel_id.as_deref(), &page).await?;
-            Ok(messages_envelope(rows, page.limit))
+            Ok(messages_envelope_with_files(db, rows, page.limit).await)
         }
 
         "list_threads" => {
@@ -474,14 +502,14 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let user = s("user").ok_or_else(|| anyhow::anyhow!("user required"))?;
             let page = page_from(args, 50);
             let rows = db::user_activity(db, &user, &page).await?;
-            Ok(messages_envelope(rows, page.limit))
+            Ok(messages_envelope_with_files(db, rows, page.limit).await)
         }
 
         "get_mentions" => {
             let who = s("who").ok_or_else(|| anyhow::anyhow!("who required"))?;
             let page = page_from(args, 50);
             let rows = db::mentions(db, &who, &page).await?;
-            Ok(messages_envelope(rows, page.limit))
+            Ok(messages_envelope_with_files(db, rows, page.limit).await)
         }
 
         "get_reactions" => {
@@ -629,6 +657,20 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             .await
         }
 
+        "list_files" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            let limit = i("limit").unwrap_or(50).clamp(1, 1000);
+            Ok(envelope(db::files_in_channel(db, &id, limit).await?, None))
+        }
+
+        "get_file" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let ts = s("ts").ok_or_else(|| anyhow::anyhow!("ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            Ok(envelope(db::files_for(db, &id, &ts).await?, None))
+        }
+
         other => Err(anyhow::anyhow!("unknown tool: {other}")),
     }
 }
@@ -652,12 +694,36 @@ fn envelope<T: serde::Serialize>(items: Vec<T>, next_cursor: Option<String>) -> 
     json!({ "items": items, "count": count, "next_cursor": next_cursor })
 }
 
-/// Message list envelope with a `next_cursor` (the last row's `ts`) when the page was full.
-fn messages_envelope(rows: Vec<slacker::models::Message>, limit: i64) -> Value {
+/// Attach each message's file attachments inline (#36), so files surface wherever an agent already
+/// reads messages. Messages with no files are returned unchanged (no `files` key).
+async fn attach_files(db: &Db, rows: Vec<slacker::models::Message>) -> Vec<Value> {
+    let mut out = Vec::with_capacity(rows.len());
+    for m in rows {
+        let files = db::files_for(db, &m.channel_id, &m.ts).await.unwrap_or_default();
+        let mut v = serde_json::to_value(&m).unwrap_or_else(|_| json!({}));
+        if !files.is_empty() {
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("files".into(), json!(files));
+            }
+        }
+        out.push(v);
+    }
+    out
+}
+
+/// Message list envelope with a `next_cursor` (the last row's `ts`) when the page was full,
+/// enriching each message with its inline `files` (#36).
+async fn messages_envelope_with_files(
+    db: &Db,
+    rows: Vec<slacker::models::Message>,
+    limit: i64,
+) -> Value {
     let next = if rows.len() as i64 == limit {
         rows.last().map(|m| m.ts.clone())
     } else {
         None
     };
-    envelope(rows, next)
+    let items = attach_files(db, rows).await;
+    let count = items.len();
+    json!({ "items": items, "count": count, "next_cursor": next })
 }

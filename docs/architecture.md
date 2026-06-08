@@ -49,6 +49,13 @@ the same relay.
   an outbound queue. A dropped socket is normal and self-heals.
 - **Single connection.** The SW is the only WS owner even with multiple Slack tabs; content scripts
   only message the SW. Avoids N sockets per N tabs.
+- **Files (#34/#35/#36).** The scraper captures file/snippet attachment metadata (name, url,
+  thumb, is_snippet) into a `files` table keyed by `(channel_id, ts)`, and folds app/bot block-kit
+  text into the message body (#51). Bytes are downloaded only on demand: the `download_file` MCP
+  tool resolves the url from the table and relays to the extension **service worker**, which fetches
+  with the user's Slack auth (extension origin + `*.slack.com` host permission bypasses page CORS),
+  returns base64, and the daemon writes it under `SLACKER_FILES_DIR` and records `local_path`.
+  Agents see files via `list_files`/`get_file` and inline `files[]` on every message read.
 - **Channel rotator (#47).** Slack web only mounts the open channel's message list, so multi-channel
   coverage otherwise means keeping N tabs open. The rotator drives ONE dedicated background Slack
   tab through a watch-list (`slackerWatchlist` in `chrome.storage`), one stop per keepalive tick.

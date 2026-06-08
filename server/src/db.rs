@@ -265,6 +265,22 @@ pub async fn files_for(db: &Db, channel_id: &str, ts: &str) -> Result<Vec<crate:
     .await?)
 }
 
+/// All files in a channel (#36), newest first. Powers the `list_files` MCP tool.
+pub async fn files_in_channel(
+    db: &Db,
+    channel_id: &str,
+    limit: i64,
+) -> Result<Vec<crate::models::FileRow>> {
+    Ok(sqlx::query_as::<_, crate::models::FileRow>(
+        "SELECT channel_id, ts, name, url, mimetype, thumb_url, is_snippet, ingested_at, local_path
+         FROM files WHERE channel_id = ?1 ORDER BY ingested_at DESC LIMIT ?2",
+    )
+    .bind(channel_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await?)
+}
+
 /// Record where a downloaded file's bytes were written (#35).
 pub async fn set_file_local_path(
     db: &Db,
