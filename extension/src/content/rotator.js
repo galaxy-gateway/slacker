@@ -157,19 +157,28 @@
     }
   }
 
+  let rotating = false;
   async function rotateTo(stop, dwellMs) {
-    report(stop, "navigating");
-    const r = await navigateTo(stop);
-    if (!r.ok) {
-      report(stop, "nav-failed — " + r.reason);
-      return;
+    if (rotating) return; // a previous stop is still running — don't stack
+    rotating = true;
+    try {
+      report(stop, "navigating");
+      const r = await navigateTo(stop);
+      if (!r.ok) {
+        report(stop, "nav-failed — " + r.reason);
+        return;
+      }
+      // Bring the newest messages into the DOM, then dwell so scraper.js ingests the window.
+      report(stop, "loading");
+      await scrollToBottom();
+      report(stop, "dwelling");
+      await sleep(dwellMs || 8000);
+      report(stop, "done");
+    } catch (e) {
+      report(stop, "error — " + (e && e.message ? e.message : e));
+    } finally {
+      rotating = false;
     }
-    // Bring the newest messages into the DOM, then dwell so scraper.js ingests the window.
-    report(stop, "loading");
-    await scrollToBottom();
-    report(stop, "dwelling");
-    await sleep(dwellMs || 8000);
-    report(stop, "done");
   }
 
   chrome.runtime.onMessage.addListener((msg) => {

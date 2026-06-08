@@ -254,10 +254,22 @@ async function rotateTick() {
   const n = list.length;
   const cursor = ((((cfg.slackerRotatorCursor ?? -1) + 1) % n) + n) % n;
   await setLocal({ slackerRotatorCursor: cursor });
+  const stop = list[cursor];
   chrome.tabs.sendMessage(
     tab.id,
-    { cmd: "rotateTo", stop: list[cursor], dwellMs: cfg.slackerRotatorDwellMs || 8000 },
-    () => void chrome.runtime.lastError
+    { cmd: "rotateTo", stop, dwellMs: cfg.slackerRotatorDwellMs || 8000 },
+    () => {
+      // If the content script is not in this tab (not reloaded after an extension update, common
+      // in Edge), the message is dropped — surface it instead of leaving the status on "cycling…".
+      if (chrome.runtime.lastError) {
+        setLocal({
+          slackerRotatorLast: {
+            phase: "tab-unreachable",
+            name: (stop.name || stop.channel_id) + " — reload the rotation Slack tab",
+          },
+        });
+      }
+    }
   );
 }
 
