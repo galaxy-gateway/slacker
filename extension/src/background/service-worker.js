@@ -211,7 +211,11 @@ const focusedTabId = () =>
 async function pickScraperTab() {
   const tabs = await querySlackTabs();
   if (!tabs.length) return { tab: null, reason: "no-slack-tab" };
-  const focused = await focusedTabId();
+  // Prefer the event-tracked focused tab (reliable); fall back to the query. The query alone is
+  // flaky — when the last-focused window is not a normal browser window (DevTools, another app) it
+  // returns nothing, and we would fail to exclude the user's tab.
+  const tracked = (await getLocal(["slackerFocusedTabId"])).slackerFocusedTabId;
+  const focused = tracked != null ? tracked : await focusedTabId();
   const candidates = tabs.filter((t) => t.id !== focused);
   if (!candidates.length) return { tab: null, reason: "only-focused-tab" };
   // Prefer the previously-chosen dedicated tab if it is still a valid background tab.
@@ -262,6 +266,19 @@ chrome.alarms.onAlarm.addListener((alarm) => {
       ws.send(JSON.stringify({ type: P.PING }));
     } catch {}
   rotateTick(); // fire-and-forget; no-op unless the rotator is enabled
+});
+
+// Track the user's focused tab so the rotator never drives it (#47). Event-based, because the
+// active+lastFocusedWindow query is unreliable when a non-browser window (DevTools) holds focus.
+// The rotator navigates the background tab WITHOUT activating it, so these never record it.
+chrome.tabs.onActivated.addListener((info) => {
+  chrome.storage.local.set({ slackerFocusedTabId: info.tabId });
+});
+chrome.windows.onFocusChanged.addListener((winId) => {
+  if (winId < 0) return; // all windows lost focus
+  chrome.tabs.query({ active: true, windowId: winId }, (t) => {
+    if (t && t[0]) chrome.storage.local.set({ slackerFocusedTabId: t[0].id });
+  });
 });
 
 // Load persisted rules + write policy then connect on startup/install.
