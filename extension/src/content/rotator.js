@@ -119,6 +119,44 @@
     });
   }
 
+  // The message pane's scroll element (overflow ancestor of the message list), same resolution as
+  // backfill — Slack's virtual-list element is the full-height inner content, not the scroller.
+  function messageScroller() {
+    const pane = document.querySelector(S.messagePane);
+    let inner = null;
+    for (const el of (pane || document).querySelectorAll(S.messageList)) {
+      if (el.querySelector(S.messageContainer)) {
+        inner = el;
+        break;
+      }
+    }
+    if (!inner) return null;
+    if (inner.scrollHeight > inner.clientHeight + 1) return inner;
+    let n = inner.parentElement;
+    while (n && n !== document.body) {
+      if (n.scrollHeight > n.clientHeight + 1) {
+        const oy = getComputedStyle(n).overflowY;
+        if (oy === "auto" || oy === "scroll") return n;
+      }
+      n = n.parentElement;
+    }
+    return null;
+  }
+
+  // Slack may open a channel at the unread marker rather than the bottom, leaving the newest
+  // messages unrendered. Jump to the bottom so the latest mount and scraper.js ingests them.
+  async function scrollToBottom() {
+    for (let i = 0; i < 6; i++) {
+      const sc = messageScroller();
+      if (!sc) {
+        await sleep(300);
+        continue;
+      }
+      sc.scrollTop = sc.scrollHeight;
+      await sleep(300);
+    }
+  }
+
   async function rotateTo(stop, dwellMs) {
     report(stop, "navigating");
     const r = await navigateTo(stop);
@@ -126,7 +164,9 @@
       report(stop, "nav-failed — " + r.reason);
       return;
     }
-    // Dwell so the virtual list renders and scraper.js ingests the window.
+    // Bring the newest messages into the DOM, then dwell so scraper.js ingests the window.
+    report(stop, "loading");
+    await scrollToBottom();
     report(stop, "dwelling");
     await sleep(dwellMs || 8000);
     report(stop, "done");
