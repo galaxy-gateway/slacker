@@ -40,6 +40,11 @@ Environment overrides:
 | `SLACKER_CONTROL` | `<db dir>/control.sock` | daemon↔MCP control socket path |
 | `RUST_LOG` | `slacker=info` | log filter |
 
+**Frame tracing.** To watch every WebSocket frame crossing the daemon, run with
+`RUST_LOG=slacker=debug` (or use `make run-debug` / `make serve-debug`, which set it for you).
+`debug` logs each parsed frame in both directions (`ext -> daemon` / `daemon -> ext`);
+`slacker=trace` additionally logs the raw JSON of every frame before/after (de)serialization.
+
 Run it under launchd/systemd/`tmux` so it stays up. (If you change `SLACKER_WS_ADDR`, also update
 `WS_URL` in `extension/src/shared/protocol.js`.)
 

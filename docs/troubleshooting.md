@@ -143,6 +143,23 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
   no matched list reports `scrollable=true` and no ancestor scrolls, the scroller selector needs
   updating in `selectors.js` for the current Slack build.
 
+## Threads / messages filed under a bogus "Threads" or "unknown" channel
+
+- Symptom: `list_channels` shows a channel named `Threads` with id `unknown` (or `threads`), and
+  `list_threads` for a real channel is empty even though you have threads there.
+- Cause (fixed v0.13.1, #47): channel attribution came from the page URL. In a normal channel/thread
+  route that works, but Slack's aggregated **Threads** view (and Activity/Later) has URL
+  `/client/TEAM/threads` — no source channel — so everything scraped there was filed under that
+  non-channel route instead of the channel each message actually came from.
+- Fix: attribute each message to its **own permalink** instead — the timestamp link points at
+  `/archives/{CHANNEL}/p{TS}` (`thread-reader.channelOf`). Used by both the message scraper and the
+  thread scraper. The page URL is used only when it is a real channel id (C…/G…/D…); messages that
+  cannot be attributed are dropped rather than mis-filed, so no bogus channel rows are created.
+- The bogus `Threads`/`unknown` channel from before the fix lingers in the DB. It is harmless
+  (no real messages route to it anymore); `make db-reset` clears it if you want a clean slate.
+- Verify with `extension/tools/diag-selectors.js`: `sample timestamp href` should contain
+  `/archives/C…`. If it does not on your Slack build, `channelOf` needs the current permalink shape.
+
 ## Duplicate or stale messages
 
 - Dedupe is `UNIQUE(channel_id, ts)`; re-scrapes upsert (refresh text/reactions). A message edited in

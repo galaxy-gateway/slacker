@@ -4,10 +4,29 @@
 (function () {
   const S = globalThis.SLACKER_SELECTORS;
 
+  function realChannelId(id) {
+    // Slack channel/group/DM ids: C…/G…/D…. Aggregated views (threads, activity, later) put a word
+    // like "threads" in the route slot instead, which must NOT be treated as a channel.
+    return /^[CGD][A-Z0-9]+$/.test(id || "");
+  }
+
   function parseChannelId() {
     // Slack route: /client/{TEAM_ID}/{CHANNEL_ID}[/thread/...]
     const m = location.pathname.match(/\/client\/[^/]+\/([^/]+)/);
     return m ? m[1] : "unknown";
+  }
+
+  // The channel a message belongs to, taken from its OWN permalink (the timestamp link points at
+  // /archives/{CHANNEL}/p{TS}). This is correct even in aggregated views (the Threads pane shows
+  // messages from many channels), where the page URL has no source channel. Falls back to the URL
+  // only when that is a real channel id, else null.
+  function channelOf(container) {
+    const link = container.querySelector(S.timestampLink);
+    const href = link && link.getAttribute("href");
+    const m = href && href.match(/\/archives\/([CGD][A-Z0-9]+)/);
+    if (m) return m[1];
+    const id = parseChannelId();
+    return realChannelId(id) ? id : null;
   }
 
   function channelName() {
@@ -54,9 +73,20 @@
   function scrapeThreadPane() {
     const pane = document.querySelector(S.threadPane);
     if (!pane) return null;
-    const channel_id = parseChannelId();
     const containers = pane.querySelectorAll(S.messageContainer);
     if (!containers.length) return null;
+
+    // Attribute the thread to its real source channel via the messages' permalinks, not the page
+    // URL — in the aggregated Threads view the URL is /client/TEAM/threads, not the channel (#47).
+    let channel_id = null;
+    for (const c of containers) {
+      const cid = channelOf(c);
+      if (cid) {
+        channel_id = cid;
+        break;
+      }
+    }
+    if (!channel_id) return null; // can't trust attribution — drop rather than mis-file
 
     const replies = [];
     containers.forEach((c) => {
@@ -71,11 +101,15 @@
     });
     if (!replies.length) return null;
     const thread_ts = replies[0].ts; // root reply is first in the pane
-    return { channel_id, channel_name: channelName(), thread_ts, replies };
+    // Only trust the header name when it actually names this channel (real channel route).
+    const channel_name = realChannelId(parseChannelId()) ? channelName() : "";
+    return { channel_id, channel_name, thread_ts, replies };
   }
 
   globalThis.SlackerThread = {
     parseChannelId,
+    channelOf,
+    realChannelId,
     channelName,
     tsOf,
     senderOf,

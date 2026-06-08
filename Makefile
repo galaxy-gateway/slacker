@@ -42,9 +42,17 @@ release: ## Build the server (release, optimized)
 run: build ## Run the daemon (debug) in the foreground
 	./$(DAEMON_DBG)
 
+.PHONY: run-debug
+run-debug: build ## Run the daemon (debug) with frame tracing (logs every WS frame)
+	RUST_LOG=slacker=debug,slacker_daemon=debug ./$(DAEMON_DBG)
+
 .PHONY: serve
 serve: release ## Run the daemon (release) in the foreground
 	./$(DAEMON_REL)
+
+.PHONY: serve-debug
+serve-debug: release ## Run the daemon (release) with frame tracing (logs every WS frame)
+	RUST_LOG=slacker=debug,slacker_daemon=debug ./$(DAEMON_REL)
 
 .PHONY: mcp
 mcp: build ## Run the stdio MCP server (for manual JSON-RPC testing)

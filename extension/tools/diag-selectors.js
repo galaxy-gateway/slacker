@@ -10,6 +10,9 @@
     messageContainer: '[data-qa="message_container"]',
   };
   console.log("route:", location.pathname);
+  // Channel attribution (#47): the message's own permalink should carry /archives/{CHANNEL}/.
+  var firstTs = document.querySelector('a.c-timestamp, [data-qa="message_timestamp"]');
+  console.log("sample timestamp href:", firstTs && firstTs.getAttribute("href"));
   console.log("messagePane resolves:", !!document.querySelector(sel.messagePane));
   console.log("message_container count (whole doc):", document.querySelectorAll(sel.messageContainer).length);
   var lists = document.querySelectorAll(sel.messageList);

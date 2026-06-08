@@ -30,10 +30,18 @@
   function parseMessage(container) {
     const ts = T.tsOf(container);
     if (!ts) return null;
-    const channel_id = T.parseChannelId();
+    // Attribute to the message's own channel (from its permalink), not the page URL — aggregated
+    // views (Threads/Activity) show messages from many channels (#47). Refuse to file under a
+    // non-channel route ("threads", "activity", …): drop rather than invent a bogus channel.
+    const urlId = T.parseChannelId();
+    const channel_id = T.channelOf(container) || (T.realChannelId(urlId) ? urlId : null);
+    if (!channel_id) return null;
+    // The header names the channel only when we are actually viewing it; in aggregated views it
+    // reads e.g. "Threads", which must not be pinned onto a real channel id.
+    const channel_name = T.realChannelId(urlId) ? T.channelName() : "";
     return {
       channel_id,
-      channel_name: T.channelName(),
+      channel_name,
       ts,
       user: T.senderOf(container),
       text: T.textOf(container),

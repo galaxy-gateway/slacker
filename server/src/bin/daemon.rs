@@ -357,6 +357,10 @@ async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
         while let Some(out) = out_rx.recv().await {
             match serde_json::to_string(&out) {
                 Ok(json) => {
+                    // Frame tracing (RUST_LOG=slacker=debug): see every frame the daemon pushes
+                    // to the extension. `trace` adds the full serialized JSON.
+                    tracing::debug!(frame = ?out, "daemon -> ext");
+                    tracing::trace!(json = %json, "daemon -> ext (raw)");
                     if write.send(WsMessage::Text(json)).await.is_err() {
                         break;
                     }
@@ -376,6 +380,9 @@ async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
             _ => continue,
         };
 
+        // Frame tracing (RUST_LOG=slacker=trace): the raw inbound JSON, before parsing.
+        tracing::trace!(json = %text, "ext -> daemon (raw)");
+
         let inbound: Inbound = match serde_json::from_str(&text) {
             Ok(v) => v,
             Err(e) => {
@@ -383,6 +390,9 @@ async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
                 continue;
             }
         };
+
+        // Frame tracing (RUST_LOG=slacker=debug): every parsed frame the extension sends.
+        tracing::debug!(frame = ?inbound, "ext -> daemon");
 
         for out in process(&state, inbound).await {
             out_tx.send(out).ok();
