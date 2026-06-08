@@ -52,6 +52,7 @@
       thread_ts: null, // root-list messages; thread replies come via thread pane
       permalink: permalinkFor(channel_id, ts),
       reactions: T.reactionsOf(container),
+      files: T.filesOf(container),
     };
   }
 

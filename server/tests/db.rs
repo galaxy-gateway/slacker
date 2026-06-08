@@ -136,6 +136,26 @@ async fn subscribe_before_scrape_creates_row() {
 }
 
 #[tokio::test]
+async fn files_upsert_dedup_and_query() {
+    let (_d, db) = fresh().await;
+    db::upsert_file(&db, "C1", "1.0", "report.pdf", "https://f/x", "", "", false)
+        .await
+        .unwrap();
+    // Re-scrape of the same (name, url) updates metadata rather than duplicating.
+    db::upsert_file(&db, "C1", "1.0", "report.pdf", "https://f/x", "application/pdf", "", false)
+        .await
+        .unwrap();
+    db::upsert_file(&db, "C1", "1.0", "shot.png", "https://f/y", "", "https://t/y", false)
+        .await
+        .unwrap();
+    let files = db::files_for(&db, "C1", "1.0").await.unwrap();
+    assert_eq!(files.len(), 2);
+    let pdf = files.iter().find(|f| f.name == "report.pdf").unwrap();
+    assert_eq!(pdf.mimetype, "application/pdf");
+    assert!(files.iter().any(|f| f.name == "shot.png" && f.thumb_url == "https://t/y"));
+}
+
+#[tokio::test]
 async fn search_is_substring_and_channel_scoped() {
     let (_d, db) = fresh().await;
     db::upsert_message(&db, "C1", "1.0", "a", "deploy the thing", None, None, "")

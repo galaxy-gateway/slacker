@@ -67,6 +67,9 @@ pub struct IngestMessage {
     pub permalink: Option<String>,
     #[serde(default)]
     pub reactions: Vec<IngestReactionInline>,
+    /// File/snippet attachments on the message (#34). Empty for older extensions.
+    #[serde(default)]
+    pub files: Vec<IngestFile>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -74,6 +77,21 @@ pub struct IngestReactionInline {
     pub emoji: String,
     #[serde(default = "one")]
     pub count: i64,
+}
+
+/// One file/snippet attachment scraped from a message (#34). Metadata only — no bytes.
+#[derive(Debug, Clone, Deserialize)]
+pub struct IngestFile {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub url: String,
+    #[serde(default)]
+    pub mimetype: String,
+    #[serde(default)]
+    pub thumb_url: String,
+    #[serde(default)]
+    pub is_snippet: bool,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -95,6 +113,9 @@ pub struct ThreadReply {
     pub text: String,
     #[serde(default)]
     pub reactions: Vec<IngestReactionInline>,
+    /// File/snippet attachments on this reply (#34).
+    #[serde(default)]
+    pub files: Vec<IngestFile>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

@@ -23,6 +23,17 @@ const SLACKER_SELECTORS = {
   timestampLink: 'a.c-timestamp, [data-qa="message_timestamp"]',
   timestampTsAttr: 'data-ts',
   textBody: '[data-qa="message-text"], .c-message__message_blocks, .p-rich_text_section',
+  // App/bot messages (e.g. GitHub) put their content in attachment / block-kit blocks, not the main
+  // message text — capture it so those rows are not ingested empty (#51). Best-effort; verify live.
+  attachmentText:
+    '.c-message_attachment__text, [data-qa="message_attachment_body"], [data-qa="block-kit-renderer"], .p-block_kit_renderer__block',
+  // File/snippet attachments (#34). A real file has a download link or a thumbnail image; text-only
+  // attachments are captured by attachmentText above, not here.
+  fileAttachment:
+    '[data-qa="file_attachment"], [data-qa="message_file"], .c-file_container, .p-file_upload_thumbnail',
+  fileName: '[data-qa="file_title"], .c-file__title, .p-file_name',
+  fileLink: 'a[href*="files.slack.com"], a[href*="/files/"], a[download]',
+  fileSnippetMarker: '[data-qa="file_snippet"], .c-file_container--snippet, .p-file_snippet',
 
   // Reactions
   reactionBar: '[data-qa="reactions_list"], .c-reaction_bar',

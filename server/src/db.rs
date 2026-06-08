@@ -64,6 +64,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0003_write.sql"),
         include_str!("../migrations/0004_threads.sql"),
         include_str!("../migrations/0005_thread_seen.sql"),
+        include_str!("../migrations/0006_files.sql"),
     ] {
         for stmt in sql.split(';') {
             let s = stmt.trim();
@@ -206,6 +207,50 @@ pub async fn upsert_message(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// Upsert one file/snippet attachment for a message (#34). Metadata only.
+#[allow(clippy::too_many_arguments)]
+pub async fn upsert_file(
+    db: &Db,
+    channel_id: &str,
+    ts: &str,
+    name: &str,
+    url: &str,
+    mimetype: &str,
+    thumb_url: &str,
+    is_snippet: bool,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO files (channel_id, ts, name, url, mimetype, thumb_url, is_snippet)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
+         ON CONFLICT(channel_id, ts, name, url) DO UPDATE SET
+            mimetype = excluded.mimetype,
+            thumb_url = excluded.thumb_url,
+            is_snippet = excluded.is_snippet",
+    )
+    .bind(channel_id)
+    .bind(ts)
+    .bind(name)
+    .bind(url)
+    .bind(mimetype)
+    .bind(thumb_url)
+    .bind(is_snippet)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Files attached to a message (#34), oldest first. Ready for the #36 MCP tools.
+pub async fn files_for(db: &Db, channel_id: &str, ts: &str) -> Result<Vec<crate::models::FileRow>> {
+    Ok(sqlx::query_as::<_, crate::models::FileRow>(
+        "SELECT channel_id, ts, name, url, mimetype, thumb_url, is_snippet, ingested_at
+         FROM files WHERE channel_id = ?1 AND ts = ?2 ORDER BY ingested_at",
+    )
+    .bind(channel_id)
+    .bind(ts)
+    .fetch_all(db)
+    .await?)
 }
 
 pub async fn upsert_reaction(

@@ -482,6 +482,20 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                     .await
                     .ok();
             }
+            for f in &m.files {
+                db::upsert_file(
+                    &state.db,
+                    &m.channel_id,
+                    &m.ts,
+                    &f.name,
+                    &f.url,
+                    &f.mimetype,
+                    &f.thumb_url,
+                    f.is_snippet,
+                )
+                .await
+                .ok();
+            }
             // A channel message that is itself a thread reply updates that thread's registry row (#30).
             if let Some(root) = m.thread_ts.as_deref() {
                 db::refresh_thread(&state.db, &m.channel_id, root).await.ok();
@@ -520,6 +534,20 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                 )
                 .await
                 .ok();
+                for f in &reply.files {
+                    db::upsert_file(
+                        &state.db,
+                        &t.channel_id,
+                        &reply.ts,
+                        &f.name,
+                        &f.url,
+                        &f.mimetype,
+                        &f.thumb_url,
+                        f.is_snippet,
+                    )
+                    .await
+                    .ok();
+                }
                 let event = Event {
                     channel_id: &t.channel_id,
                     channel_name: &t.channel_name,

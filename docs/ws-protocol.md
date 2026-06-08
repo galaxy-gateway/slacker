@@ -19,22 +19,26 @@ First frame after connect; labels the workspace/user and declares the protocol v
 ```
 
 ### `message`
-A channel message (root list). Reactions may be included inline.
+A channel message (root list). Reactions and file/snippet attachments may be included inline.
+`text` includes attachment / block-kit text for app/bot messages (#51). `files` is metadata only —
+no bytes (#34); `is_snippet` marks Slack code/text snippets.
 ```json
 { "type": "message", "data": {
   "channel_id": "C123", "channel_name": "general",
   "ts": "1717600001.002", "user": "bob", "text": "we should deploy now",
   "thread_ts": null, "permalink": "https://app.slack.com/client/T/C123/p1717600001002",
-  "reactions": [ { "emoji": "wave", "count": 2 } ]
+  "reactions": [ { "emoji": "wave", "count": 2 } ],
+  "files": [ { "name": "diagram.png", "url": "https://files.slack.com/…", "mimetype": "", "thumb_url": "https://…", "is_snippet": false } ]
 } }
 ```
 
 ### `thread`
-Replies scraped from the open thread pane. `thread_ts` is the root message ts.
+Replies scraped from the open thread pane. `thread_ts` is the root message ts. Each reply carries
+the same `files` metadata as a message (#34).
 ```json
 { "type": "thread", "data": {
   "channel_id": "C123", "channel_name": "general", "thread_ts": "1717600001.002",
-  "replies": [ { "ts": "1717600002.003", "user": "carol", "text": "deploy approved", "reactions": [] } ]
+  "replies": [ { "ts": "1717600002.003", "user": "carol", "text": "deploy approved", "reactions": [], "files": [] } ]
 } }
 ```
 

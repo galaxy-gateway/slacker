@@ -48,9 +48,49 @@
     return el ? el.textContent.trim() : "";
   }
 
+  // Append attachment/block-kit text to a message's body so app/bot messages (GitHub, etc.) that
+  // render their content in attachments are not ingested empty (#51). Deduped against the main text.
+  function attachmentTextOf(container) {
+    const parts = [];
+    container.querySelectorAll(S.attachmentText).forEach((el) => {
+      const t = (el.innerText || "").trim();
+      if (t) parts.push(t);
+    });
+    return parts.join("\n").trim();
+  }
+
+  // File/snippet attachments on a message (#34). Metadata only — a real file has a download link or
+  // a thumbnail; text-only attachments are left to attachmentTextOf.
+  function filesOf(container) {
+    const out = [];
+    container.querySelectorAll(S.fileAttachment).forEach((el) => {
+      const nameEl = el.querySelector(S.fileName);
+      const link = el.querySelector(S.fileLink);
+      const img = el.querySelector("img");
+      const url = link ? link.href || link.getAttribute("href") || "" : "";
+      const thumb = img ? img.src || "" : "";
+      if (!url && !thumb) return; // no bytes behind it — treat as text, not a file
+      const name = nameEl
+        ? (nameEl.innerText || "").trim()
+        : (link && link.getAttribute("download")) || "";
+      out.push({
+        name,
+        url,
+        mimetype: "",
+        thumb_url: thumb,
+        is_snippet: !!el.querySelector(S.fileSnippetMarker),
+      });
+    });
+    return out;
+  }
+
   function textOf(container) {
     const el = container.querySelector(S.textBody);
-    return el ? el.innerText.trim() : "";
+    const main = el ? el.innerText.trim() : "";
+    const attach = attachmentTextOf(container);
+    if (!attach) return main;
+    if (!main) return attach; // app/bot message whose only content is the attachment (#51)
+    return main.includes(attach) ? main : `${main}\n${attach}`;
   }
 
   function reactionsOf(container) {
@@ -97,6 +137,7 @@
         user: senderOf(c),
         text: textOf(c),
         reactions: reactionsOf(c),
+        files: filesOf(c),
       });
     });
     if (!replies.length) return null;
@@ -115,6 +156,7 @@
     senderOf,
     textOf,
     reactionsOf,
+    filesOf,
     scrapeThreadPane,
   };
 })();

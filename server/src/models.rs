@@ -45,6 +45,19 @@ pub struct AlertRule {
     pub enabled: i64,
 }
 
+/// A file/snippet attachment on a message (#34). Metadata only — no bytes (download is #35).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct FileRow {
+    pub channel_id: String,
+    pub ts: String,
+    pub name: String,
+    pub url: String,
+    pub mimetype: String,
+    pub thumb_url: String,
+    pub is_snippet: bool,
+    pub ingested_at: i64,
+}
+
 fn default_enabled() -> i64 {
     1
 }

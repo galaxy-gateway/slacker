@@ -14,6 +14,17 @@
   var firstTs = document.querySelector('a.c-timestamp, [data-qa="message_timestamp"]');
   console.log("sample timestamp href:", firstTs && firstTs.getAttribute("href"));
   console.log("messagePane resolves:", !!document.querySelector(sel.messagePane));
+  // Files + attachment text (#34/#51): counts across the rendered view, to confirm the selectors.
+  console.log(
+    "file attachments:",
+    document.querySelectorAll(
+      '[data-qa="file_attachment"], [data-qa="message_file"], .c-file_container, .p-file_upload_thumbnail'
+    ).length,
+    "| attachment-text blocks:",
+    document.querySelectorAll(
+      '.c-message_attachment__text, [data-qa="message_attachment_body"], [data-qa="block-kit-renderer"], .p-block_kit_renderer__block'
+    ).length
+  );
   console.log("message_container count (whole doc):", document.querySelectorAll(sel.messageContainer).length);
   var lists = document.querySelectorAll(sel.messageList);
   console.log("virtual lists matched:", lists.length);
