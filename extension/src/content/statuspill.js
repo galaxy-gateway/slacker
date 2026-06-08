@@ -40,10 +40,35 @@
   const dot2 = root.getElementById("d2");
   const txt = root.getElementById("t");
 
+  // Reserve space so the bar never overlays content: shrink Slack's app root to 100vh minus the bar
+  // height. Injected into the light DOM (it must affect Slack's layout). Released when minimized.
+  const reserveStyle = document.createElement("style");
+  reserveStyle.id = "slacker-reserve";
+  (document.head || document.documentElement).appendChild(reserveStyle);
+  // Slack's full-viewport app root, across builds. If content still overlaps, the right selector
+  // for the outermost container needs adding here.
+  const APP_ROOT = ".p-client_container, #client_body, .p-client, .p-workspace";
+  function applyReserve(px) {
+    reserveStyle.textContent = px
+      ? APP_ROOT + "{height:calc(100vh - " + px + "px) !important;max-height:calc(100vh - " + px + "px) !important;}"
+      : "";
+  }
+
   function setMinimized(min) {
     bar.classList.toggle("hidden", min);
     handle.classList.toggle("hidden", !min);
+    // Measure after layout so a wrapped (taller) bar still reserves the right amount.
+    applyReserve(min ? 0 : Math.ceil(bar.getBoundingClientRect().height) || 26);
   }
+  // Keep the reserved space in sync with the bar's actual height (wrapping, window resize).
+  if (window.ResizeObserver) {
+    new ResizeObserver(() => {
+      if (!bar.classList.contains("hidden")) {
+        applyReserve(Math.ceil(bar.getBoundingClientRect().height) || 26);
+      }
+    }).observe(bar);
+  }
+
   root.getElementById("x").addEventListener("click", () => {
     chrome.storage.local.set({ slackerPillMinimized: true });
   });
