@@ -10,6 +10,10 @@
   // Per-tab dedupe: key = `${channel_id}:${ts}` (and reaction signature) -> true.
   const seenMessages = new Set();
   const seenReactions = new Set();
+  // Thread dedupe (#52): thread_ts -> last emitted content signature. Opening a thread fires a
+  // burst of DOM mutations; without this, each tick re-sends the entire thread.
+  const seenThreadSig = new Map();
+  let threadEmitTimer = null;
 
   function send(payload) {
     try {
@@ -86,9 +90,32 @@
     list.forEach(emitMessage);
   }
 
-  function emitThreadIfOpen() {
+  // Content fingerprint of an open thread: reply count + each reply's ts, text (edit-sensitive),
+  // and reactions. Changes iff something a downstream read would care about changed.
+  function threadSignature(thread) {
+    const parts = thread.replies.map((r) => {
+      const rx = (r.reactions || []).map((x) => `${x.emoji}x${x.count}`).join(",");
+      return `${r.ts}|${r.text}|${rx}`;
+    });
+    return `${thread.replies.length}#${parts.join("~")}`;
+  }
+
+  // Scrape the open thread pane and emit it ONLY if its content changed since the last emit for
+  // that thread. Deduped by signature so a new reply/reaction/edit emits exactly once (#52).
+  function doEmitThread() {
     const thread = T.scrapeThreadPane();
-    if (thread) send({ type: P.THREAD, data: thread });
+    if (!thread) return;
+    const sig = threadSignature(thread);
+    if (seenThreadSig.get(thread.thread_ts) === sig) return; // unchanged — skip
+    seenThreadSig.set(thread.thread_ts, sig);
+    send({ type: P.THREAD, data: thread });
+  }
+
+  function emitThreadIfOpen() {
+    // Trailing debounce: coalesce the mutation burst from one thread open into a single scrape
+    // after the pane settles, instead of re-sending on every tick.
+    if (threadEmitTimer) clearTimeout(threadEmitTimer);
+    threadEmitTimer = setTimeout(doEmitThread, 200);
   }
 
   // Selector-break detection (#40): if a channel view clearly rendered (message list present,
