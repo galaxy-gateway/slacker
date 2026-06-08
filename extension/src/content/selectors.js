@@ -62,6 +62,8 @@ const SLACKER_SELECTORS = {
   sidebarChannelByName: (name) => `[data-qa="channel_sidebar_name_${name}"]`,
   // Every sidebar row, for a name-text fallback when neither id nor name-data-qa matches.
   sidebarChannelRow: '[data-qa="virtual-list-item"][role="treeitem"], [role="treeitem"], .p-channel_sidebar__channel',
+  // The inner clickable element that actually triggers Slack's client-side navigation.
+  sidebarChannelClickable: '[data-qa="channel-sidebar-channel"]',
   // Slack routes are /client/{TEAM}/{CHANNEL}; we parse channel id from the URL.
 
   // --- write actions (#23/#24) — the most fragile selectors; verify on real Slack ---

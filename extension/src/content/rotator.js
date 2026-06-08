@@ -72,18 +72,37 @@
     return findSidebarChannel(stop);
   }
 
+  // The channel id a sidebar element represents, from its data attributes (handles both the inner
+  // row and the treeitem). Lets us tell "already on this channel" from "click did nothing".
+  function channelIdOfRow(el) {
+    const onSelf =
+      el.getAttribute("data-qa-channel-sidebar-channel-id") ||
+      el.getAttribute("data-item-key") ||
+      (/^[CGD][A-Z0-9]+$/.test(el.id) ? el.id : null);
+    if (onSelf) return onSelf;
+    const item = el.closest("[data-item-key]");
+    if (item) return item.getAttribute("data-item-key");
+    const inner = el.querySelector("[data-qa-channel-sidebar-channel-id]");
+    return inner ? inner.getAttribute("data-qa-channel-sidebar-channel-id") : null;
+  }
+
   async function navigateTo(stop) {
     const before = currentChannelId();
-    const wantId = /^[CGD][A-Z0-9]+$/.test(stop.channel_id || "") ? stop.channel_id : null;
-    if (wantId && before === wantId) return { ok: true };
     const el = await findSidebarChannelScrolling(stop);
     if (!el) return { ok: false, reason: "channel not found in sidebar" };
-    el.click();
+    // Resolve the real target id from the row (works for name stops too).
+    const targetId = channelIdOfRow(el);
+    if (targetId && before === targetId) return { ok: true }; // already on this channel
+    // Click the inner clickable, not the treeitem — Slack's nav handler is on the inner row.
+    const target = el.matches(S.sidebarChannelClickable)
+      ? el
+      : el.querySelector(S.sidebarChannelClickable) || el;
+    target.click();
     // Wait for Slack's router to swap the route (client-side, no reload).
     for (let i = 0; i < 20; i++) {
       await sleep(300);
       const now = currentChannelId();
-      if (wantId ? now === wantId : now && now !== before) return { ok: true };
+      if (targetId ? now === targetId : now && now !== before) return { ok: true };
     }
     const now = currentChannelId();
     if (now && now !== before) return { ok: true };
