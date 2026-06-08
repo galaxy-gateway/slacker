@@ -109,14 +109,61 @@
     return null;
   }
 
+  // The channel's scrolling element. Slack's virtual-list element is the full-height inner content
+  // (scrollHeight === clientHeight), so the real scroller is an overflow ancestor — same resolution
+  // backfill.js uses. Scoped to the message pane so we don't grab the sidebar.
+  function channelScroller() {
+    const pane = document.querySelector(S.messagePane);
+    let inner = null;
+    for (const el of (pane || document).querySelectorAll(S.messageList)) {
+      if (el.querySelector(S.messageContainer)) {
+        inner = el;
+        break;
+      }
+    }
+    if (!inner) return null;
+    if (inner.scrollHeight > inner.clientHeight + 1) return inner;
+    let n = inner.parentElement;
+    while (n && n !== document.body) {
+      if (n.scrollHeight > n.clientHeight + 1) {
+        const oy = getComputedStyle(n).overflowY;
+        if (oy === "auto" || oy === "scroll") return n;
+      }
+      n = n.parentElement;
+    }
+    return null;
+  }
+
+  // A virtualized channel only mounts the visible window of messages, so a subscribed thread's root
+  // is often not in the DOM. Scroll up (bounded) until it renders. Returns the container or null.
+  async function scrollToFindMessage(ts) {
+    let hit = findMessageByTs(ts);
+    if (hit) return hit;
+    const sc = channelScroller();
+    if (!sc) return null;
+    for (let i = 0; i < 30; i++) {
+      const before = sc.scrollTop;
+      sc.scrollTop = Math.max(0, before - Math.round(sc.clientHeight * 0.85));
+      await sleep(450); // let Slack lazy-load + render the older window
+      hit = findMessageByTs(ts);
+      if (hit) return hit;
+      if (sc.scrollTop === before) break; // pinned at the top — no older content to load
+    }
+    return findMessageByTs(ts);
+  }
+
   // Headless thread re-scrape (#32): open the thread pane for a subscribed thread, scrape it, and
   // push a THREAD frame. Best-effort and DOM-fragile — only works when the root message is rendered
   // in the current view (cross-channel positioning is the rotator's job, #47).
   async function scrapeThread(a) {
     const ts = a.thread_ts;
     if (!ts) throw new Error("scrape_thread requires thread_ts");
-    const root = findMessageByTs(ts);
-    if (!root) throw new Error("thread root not rendered in the current view");
+    // The root may be virtualized out — scroll the channel to bring it into the DOM. Cross-channel
+    // positioning (being on the right channel at all) is still the rotator's job (#47).
+    const root = await scrollToFindMessage(ts);
+    if (!root) {
+      throw new Error("thread root not found in this channel (wrong channel, or older than backfill)");
+    }
     const opener = root.querySelector(S.threadReplyBar) || document.querySelector(S.threadReplyBar);
     if (!opener) throw new Error("no reply bar to open the thread (selector may be stale)");
     opener.click();
