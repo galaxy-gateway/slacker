@@ -203,15 +203,37 @@ chrome.storage.local.get(
   }
 );
 
-function refreshRotator() {
-  chrome.storage.local.get(["slackerRotatorLast", "slackerRotatorEnabled"], (r) => {
-    if (!r.slackerRotatorEnabled) {
-      rStatus.textContent = "idle";
+// Pin the current Slack tab as the dedicated rotation tab (no focus guessing).
+const rPin = document.getElementById("r-pin");
+const rUnpin = document.getElementById("r-unpin");
+rPin.addEventListener("click", () => {
+  chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
+    const tab = tabs[0];
+    if (!tab || !/^https:\/\/[^/]*\.slack\.com\//.test(tab.url || "")) {
+      rStatus.textContent = "open this popup from a Slack tab to pin it";
       return;
     }
-    const last = r.slackerRotatorLast;
-    rStatus.textContent = last ? `${last.phase}: ${last.name}` : "cycling…";
+    chrome.storage.local.set({ slackerRotatorPinnedTabId: tab.id });
   });
+});
+rUnpin.addEventListener("click", () => chrome.storage.local.remove("slackerRotatorPinnedTabId"));
+
+function refreshRotator() {
+  chrome.storage.local.get(
+    ["slackerRotatorLast", "slackerRotatorEnabled", "slackerRotatorPinnedTabId"],
+    (r) => {
+      const pinned = r.slackerRotatorPinnedTabId != null;
+      rUnpin.hidden = !pinned;
+      rPin.textContent = pinned ? "Re-pin to this tab" : "Pin this tab for rotation";
+      if (!r.slackerRotatorEnabled) {
+        rStatus.textContent = pinned ? "idle (tab pinned)" : "idle";
+        return;
+      }
+      const last = r.slackerRotatorLast;
+      const base = last ? `${last.phase}: ${last.name}` : "cycling…";
+      rStatus.textContent = pinned ? `${base} (pinned tab)` : base;
+    }
+  );
 }
 
 refreshStatus();

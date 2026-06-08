@@ -205,25 +205,28 @@ const focusedTabId = () =>
     chrome.tabs.query({ active: true, lastFocusedWindow: true }, (t) => r(t && t[0] ? t[0].id : null))
   );
 
-// Pick a Slack tab that is NOT the user's focused tab, so we never hijack their live navigation.
-// With several background tabs, reuse one stable "dedicated" tab (persisted) so rotation does not
-// bounce between tabs. Returns null (skip the tick) when the only Slack tab is the focused one.
+// Choose the tab the rotator drives. If the user pinned one (popup "Pin this tab"), drive exactly
+// that — no focus guessing. Otherwise auto-pick a Slack tab that is NOT the user's focused tab, so
+// we never hijack their live navigation. Returns {tab:null,...} (skip) when there is nothing safe.
 async function pickScraperTab() {
   const tabs = await querySlackTabs();
   if (!tabs.length) return { tab: null, reason: "no-slack-tab" };
-  // Prefer the event-tracked focused tab (reliable); fall back to the query. The query alone is
-  // flaky — when the last-focused window is not a normal browser window (DevTools, another app) it
-  // returns nothing, and we would fail to exclude the user's tab.
-  const tracked = (await getLocal(["slackerFocusedTabId"])).slackerFocusedTabId;
-  const focused = tracked != null ? tracked : await focusedTabId();
+  const { slackerRotatorPinnedTabId, slackerFocusedTabId } = await getLocal([
+    "slackerRotatorPinnedTabId",
+    "slackerFocusedTabId",
+  ]);
+  // User-pinned tab wins, as long as it still exists.
+  if (slackerRotatorPinnedTabId != null) {
+    const pinned = tabs.find((t) => t.id === slackerRotatorPinnedTabId);
+    if (pinned) return { tab: pinned, pinned: true };
+    return { tab: null, reason: "pinned-tab-closed" };
+  }
+  // Auto-pick: exclude the event-tracked focused tab (reliable; the query alone is flaky when a
+  // non-browser window like DevTools holds focus).
+  const focused = slackerFocusedTabId != null ? slackerFocusedTabId : await focusedTabId();
   const candidates = tabs.filter((t) => t.id !== focused);
   if (!candidates.length) return { tab: null, reason: "only-focused-tab" };
-  // Prefer the previously-chosen dedicated tab if it is still a valid background tab.
-  const { slackerRotatorTabId } = await getLocal(["slackerRotatorTabId"]);
-  const persisted = candidates.find((t) => t.id === slackerRotatorTabId);
-  const tab = persisted || candidates[0];
-  if (!persisted) await setLocal({ slackerRotatorTabId: tab.id });
-  return { tab, count: candidates.length };
+  return { tab: candidates[0], count: candidates.length };
 }
 
 async function rotateTick() {
@@ -242,7 +245,9 @@ async function rotateTick() {
     const name =
       reason === "no-slack-tab"
         ? "no Slack tab open"
-        : "open a 2nd Slack tab — rotator skips the one you're focused on";
+        : reason === "pinned-tab-closed"
+          ? "pinned rotator tab was closed — pin another in the popup"
+          : "open a 2nd Slack tab (or pin one) — rotator skips the tab you're focused on";
     await setLocal({ slackerRotatorLast: { phase: "no-background-tab", name } });
     return;
   }

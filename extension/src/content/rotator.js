@@ -75,18 +75,19 @@
   async function navigateTo(stop) {
     const before = currentChannelId();
     const wantId = /^[CGD][A-Z0-9]+$/.test(stop.channel_id || "") ? stop.channel_id : null;
-    if (wantId && before === wantId) return true;
+    if (wantId && before === wantId) return { ok: true };
     const el = await findSidebarChannelScrolling(stop);
-    if (!el) return false; // unknown channel, or not joined / not in the sidebar
+    if (!el) return { ok: false, reason: "channel not found in sidebar" };
     el.click();
     // Wait for Slack's router to swap the route (client-side, no reload).
     for (let i = 0; i < 20; i++) {
       await sleep(300);
       const now = currentChannelId();
-      if (wantId ? now === wantId : now && now !== before) return true;
+      if (wantId ? now === wantId : now && now !== before) return { ok: true };
     }
     const now = currentChannelId();
-    return !!now && now !== before;
+    if (now && now !== before) return { ok: true };
+    return { ok: false, reason: "clicked but route did not change" };
   }
 
   function report(stop, phase) {
@@ -101,9 +102,9 @@
 
   async function rotateTo(stop, dwellMs) {
     report(stop, "navigating");
-    const ok = await navigateTo(stop);
-    if (!ok) {
-      report(stop, "nav-failed");
+    const r = await navigateTo(stop);
+    if (!r.ok) {
+      report(stop, "nav-failed — " + r.reason);
       return;
     }
     // Dwell so the virtual list renders and scraper.js ingests the window.
