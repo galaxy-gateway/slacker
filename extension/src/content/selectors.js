@@ -27,12 +27,12 @@ const SLACKER_SELECTORS = {
   // message text — capture it so those rows are not ingested empty (#51). Best-effort; verify live.
   attachmentText:
     '.c-message_attachment__text, [data-qa="message_attachment_body"], [data-qa="block-kit-renderer"], .p-block_kit_renderer__block',
-  // File/snippet attachments (#34). A real file has a download link or a thumbnail image; text-only
-  // attachments are captured by attachmentText above, not here.
+  // File/snippet attachments (#34). One element per file; the filename lives in the container's
+  // aria-label / the download link, not a text node (see thread-reader.filesOf).
   fileAttachment:
-    '[data-qa="file_attachment"], [data-qa="message_file"], .c-file_container, .p-file_upload_thumbnail',
+    '[data-qa="message_file_container"], .c-file_gallery__message_file, .c-pillow_file_container, [data-qa="file_attachment"]',
   fileName: '[data-qa="file_title"], .c-file__title, .p-file_name',
-  fileLink: 'a[href*="files.slack.com"], a[href*="/files/"], a[download]',
+  fileLink: 'a[data-qa="download_action"], a[href*="files.slack.com"], a[href*="/download/"]',
   fileSnippetMarker: '[data-qa="file_snippet"], .c-file_container--snippet, .p-file_snippet',
 
   // Reactions

@@ -64,21 +64,31 @@
   function filesOf(container) {
     const out = [];
     container.querySelectorAll(S.fileAttachment).forEach((el) => {
-      const nameEl = el.querySelector(S.fileName);
       const link = el.querySelector(S.fileLink);
       const img = el.querySelector("img");
       const url = link ? link.href || link.getAttribute("href") || "" : "";
       const thumb = img ? img.src || "" : "";
       if (!url && !thumb) return; // no bytes behind it — treat as text, not a file
-      const name = nameEl
-        ? (nameEl.innerText || "").trim()
-        : (link && link.getAttribute("download")) || "";
+      // The filename is not a visible text node on this build: prefer the container aria-label, then
+      // the download link's aria-label ("Download X"), then the /download/{name} path, then a title.
+      let name = (el.getAttribute("aria-label") || "").trim();
+      if (!name && link) {
+        name = (link.getAttribute("aria-label") || "").replace(/^Download\s+/i, "").trim();
+      }
+      if (!name && url) {
+        const m = url.match(/\/download\/([^/?]+)/);
+        if (m) name = decodeURIComponent(m[1]);
+      }
+      if (!name) {
+        const t = el.querySelector(S.fileName);
+        name = t ? (t.innerText || "").trim() : "";
+      }
       out.push({
         name,
         url,
         mimetype: "",
         thumb_url: thumb,
-        is_snippet: !!el.querySelector(S.fileSnippetMarker),
+        is_snippet: /snippet/i.test(el.className) || !!el.querySelector(S.fileSnippetMarker),
       });
     });
     return out;

@@ -18,7 +18,7 @@
   console.log(
     "file attachments:",
     document.querySelectorAll(
-      '[data-qa="file_attachment"], [data-qa="message_file"], .c-file_container, .p-file_upload_thumbnail'
+      '[data-qa="message_file_container"], .c-file_gallery__message_file, .c-pillow_file_container, [data-qa="file_attachment"]'
     ).length,
     "| attachment-text blocks:",
     document.querySelectorAll(
