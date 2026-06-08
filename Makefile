@@ -86,8 +86,23 @@ db-path: ## Print the SQLite database path
 	@echo $(DB)
 
 .PHONY: db-stats
-db-stats: ## Show row counts in the database
-	@sqlite3 "$(DB)" "select 'channels',count(*) from channels; select 'messages',count(*) from messages; select 'reactions',count(*) from reactions; select 'alerts',count(*) from alerts;" 2>/dev/null || echo "no db yet at $(DB)"
+db-stats: ## Show row counts and key stats in the database
+	@sqlite3 "$(DB)" \
+		"select 'channels', count(*) from channels; \
+		 select 'messages', count(*) from messages; \
+		 select 'messages (empty text)', count(*) from messages where text = ''; \
+		 select 'reactions', count(*) from reactions; \
+		 select 'threads', count(*) from threads; \
+		 select 'threads (subscribed)', count(*) from threads where subscribed = 1; \
+		 select 'alert_rules', count(*) from alert_rules; \
+		 select 'alert_rules (enabled)', count(*) from alert_rules where enabled = 1; \
+		 select 'alerts', count(*) from alerts; \
+		 select 'alerts (unacked)', count(*) from alerts where acknowledged = 0; \
+		 select 'outbound_actions', count(*) from outbound_actions; \
+		 select 'outbound ' || status, count(*) from outbound_actions group by status; \
+		 select 'oldest msg', coalesce(datetime(min(ingested_at), 'unixepoch'), '-') from messages; \
+		 select 'newest msg', coalesce(datetime(max(ingested_at), 'unixepoch'), '-') from messages;" \
+		2>/dev/null || echo "no db yet at $(DB)"
 
 .PHONY: db-reset
 db-reset: ## Delete the database (and WAL/SHM sidecars)
