@@ -56,6 +56,9 @@ pub struct FileRow {
     pub thumb_url: String,
     pub is_snippet: bool,
     pub ingested_at: i64,
+    /// Local path once the bytes have been downloaded (#35); empty if not downloaded.
+    #[serde(default)]
+    pub local_path: String,
 }
 
 fn default_enabled() -> i64 {

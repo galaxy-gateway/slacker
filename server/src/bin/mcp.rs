@@ -356,6 +356,20 @@ fn tool_defs() -> Value {
                 "required": ["channel", "thread_ts"]
             },
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
+        },
+        {
+            "name": "download_file",
+            "description": "Download a file attached to a message to local disk (#35). The extension fetches it with your Slack session; the daemon writes it under SLACKER_FILES_DIR and returns {path, size}. Capped by SLACKER_MAX_DOWNLOAD_BYTES (default 10MB). If the message has multiple files, pass name to choose one.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "ts": { "type": "string", "description": "the message ts the file is attached to" },
+                    "name": { "type": "string", "description": "optional; file name if the message has several" }
+                },
+                "required": ["channel", "ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
         }
     ])
 }
@@ -587,6 +601,30 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             control::call(
                 "scrape_thread",
                 json!({ "channel_id": id, "thread_ts": thread_ts }),
+            )
+            .await
+        }
+
+        // Download a file's bytes (#35). Resolve the url/name from the files table here (read side),
+        // then relay to the daemon, which has the extension fetch it and writes it to disk.
+        "download_file" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let ts = s("ts").ok_or_else(|| anyhow::anyhow!("ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            let files = db::files_for(db, &id, &ts).await?;
+            if files.is_empty() {
+                return Err(anyhow::anyhow!("no files attached to that message"));
+            }
+            let pick = match s("name") {
+                Some(n) => files
+                    .into_iter()
+                    .find(|f| f.name == n)
+                    .ok_or_else(|| anyhow::anyhow!("no file named {n} on that message"))?,
+                None => files.into_iter().next().unwrap(),
+            };
+            control::call(
+                "download_file",
+                json!({ "channel_id": id, "ts": ts, "name": pick.name, "url": pick.url }),
             )
             .await
         }

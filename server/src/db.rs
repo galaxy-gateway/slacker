@@ -65,8 +65,20 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0004_threads.sql"),
         include_str!("../migrations/0005_thread_seen.sql"),
         include_str!("../migrations/0006_files.sql"),
+        include_str!("../migrations/0007_file_local.sql"),
     ] {
-        for stmt in sql.split(';') {
+        // Strip `--` line comments before splitting on ';' — otherwise a semicolon inside a comment
+        // (e.g. "additive column; the loader …") splits a statement mid-way. None of our migrations
+        // use string literals containing `--`, so a simple per-line strip is safe.
+        let cleaned: String = sql
+            .lines()
+            .map(|line| match line.find("--") {
+                Some(i) => &line[..i],
+                None => line,
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        for stmt in cleaned.split(';') {
             let s = stmt.trim();
             if s.is_empty() {
                 continue;
@@ -244,13 +256,36 @@ pub async fn upsert_file(
 /// Files attached to a message (#34), oldest first. Ready for the #36 MCP tools.
 pub async fn files_for(db: &Db, channel_id: &str, ts: &str) -> Result<Vec<crate::models::FileRow>> {
     Ok(sqlx::query_as::<_, crate::models::FileRow>(
-        "SELECT channel_id, ts, name, url, mimetype, thumb_url, is_snippet, ingested_at
+        "SELECT channel_id, ts, name, url, mimetype, thumb_url, is_snippet, ingested_at, local_path
          FROM files WHERE channel_id = ?1 AND ts = ?2 ORDER BY ingested_at",
     )
     .bind(channel_id)
     .bind(ts)
     .fetch_all(db)
     .await?)
+}
+
+/// Record where a downloaded file's bytes were written (#35).
+pub async fn set_file_local_path(
+    db: &Db,
+    channel_id: &str,
+    ts: &str,
+    name: &str,
+    url: &str,
+    local_path: &str,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE files SET local_path = ?5
+         WHERE channel_id = ?1 AND ts = ?2 AND name = ?3 AND url = ?4",
+    )
+    .bind(channel_id)
+    .bind(ts)
+    .bind(name)
+    .bind(url)
+    .bind(local_path)
+    .execute(db)
+    .await?;
+    Ok(())
 }
 
 pub async fn upsert_reaction(

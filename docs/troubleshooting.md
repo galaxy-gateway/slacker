@@ -143,6 +143,20 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
   no matched list reports `scrollable=true` and no ancestor scrolls, the scroller selector needs
   updating in `selectors.js` for the current Slack build.
 
+## Where are downloaded files stored / download fails
+
+- File **metadata** (name, url, thumb, is_snippet) lives in the `files` table in the SQLite DB.
+  File **bytes** are only on disk if you downloaded them (#35) via the `download_file` MCP tool —
+  under `SLACKER_FILES_DIR` (default `~/.local/share/slacker/files/{channel}/{ts}_{name}`); the row's
+  `local_path` records where. Cap is `SLACKER_MAX_DOWNLOAD_BYTES` (default 10 MiB).
+- The fetch happens in the extension **service worker**, not a content script: only the extension
+  origin (with `*.slack.com` host permission) sends the Slack session cookies and can read
+  `files.slack.com` cross-origin. A content-script fetch would be CORS-blocked.
+- If download fails: `HTTP 401/403` → the Slack tab is logged out or the file url expired (re-scrape
+  the message). `file too large` → raise `SLACKER_MAX_DOWNLOAD_BYTES`. `no Slack tab connected` →
+  open app.slack.com. `no files attached to that message` → metadata never captured (see the file
+  selector section / run the diag).
+
 ## Threads / messages filed under a bogus "Threads" or "unknown" channel
 
 - Symptom: `list_channels` shows a channel named `Threads` with id `unknown` (or `threads`), and

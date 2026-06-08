@@ -25,3 +25,15 @@ pub fn db_path() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("."));
     base.join("slacker").join("slacker.db")
 }
+
+/// Directory for downloaded file bytes (#35): ~/.local/share/slacker/files (override SLACKER_FILES_DIR).
+/// Sits beside the DB so everything Slacker persists lives under one tree.
+pub fn files_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("SLACKER_FILES_DIR") {
+        return PathBuf::from(p);
+    }
+    let base = dirs::home_dir()
+        .map(|h| h.join(".local").join("share"))
+        .unwrap_or_else(|| PathBuf::from("."));
+    base.join("slacker").join("files")
+}

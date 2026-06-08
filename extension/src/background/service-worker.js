@@ -99,6 +99,10 @@ async function handleCommand({ id, action, args }) {
     let data;
     if (action === "ping") {
       data = { pong: true, ts: Date.now(), version: P.VERSION };
+    } else if (action === "download_file") {
+      // Fetch in the SW, NOT a content script: the extension origin + host_permissions for
+      // *.slack.com send the user's Slack cookies and bypass page CORS to files.slack.com (#35).
+      data = await downloadFileBytes(args || {});
     } else {
       data = await forwardToSlackTab(action, args);
     }
@@ -106,6 +110,31 @@ async function handleCommand({ id, action, args }) {
   } catch (e) {
     enqueue({ type: P.COMMAND_RESULT, data: { id, ok: false, error: String(e && e.message ? e.message : e) } });
   }
+}
+
+// Download a Slack file's bytes and return them base64-encoded (#35). Capped; rejects oversize
+// before/after fetch. Runs in the service worker so the request carries Slack auth.
+async function downloadFileBytes({ url, max_bytes }) {
+  if (!url) throw new Error("download_file requires url");
+  const max = max_bytes || 10 * 1024 * 1024;
+  const resp = await fetch(url, { credentials: "include" });
+  if (!resp.ok) throw new Error("fetch failed: HTTP " + resp.status);
+  const declared = parseInt(resp.headers.get("content-length") || "0", 10);
+  if (declared && declared > max) throw new Error(`file too large (${declared} > ${max} bytes)`);
+  const buf = await resp.arrayBuffer();
+  if (buf.byteLength > max) throw new Error(`file too large (${buf.byteLength} > ${max} bytes)`);
+  // base64 in chunks so String.fromCharCode does not blow the argument limit on big files.
+  const bytes = new Uint8Array(buf);
+  let bin = "";
+  const CHUNK = 0x8000;
+  for (let i = 0; i < bytes.length; i += CHUNK) {
+    bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CHUNK));
+  }
+  return {
+    bytes_b64: btoa(bin),
+    size: buf.byteLength,
+    content_type: resp.headers.get("content-type") || "",
+  };
 }
 
 function forwardToSlackTab(action, args) {

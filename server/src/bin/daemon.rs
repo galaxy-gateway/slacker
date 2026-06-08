@@ -7,6 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
+use base64::Engine as _;
 use futures_util::future::BoxFuture;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -35,6 +36,18 @@ const COMMAND_TIMEOUT: Duration = Duration::from_secs(15);
 /// easily exceed the 15s DOM-op budget. Without this, a slow confirm trips a spurious timeout and
 /// the audit log records `failed` even though the message later sends.
 const CONFIRM_TIMEOUT: Duration = Duration::from_secs(180);
+
+/// Budget for a file download (#35): fetch + base64 round-trip can take longer than a DOM op.
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
+
+/// Cap on a single downloaded file (#35), override via SLACKER_MAX_DOWNLOAD_BYTES. Default 10 MiB —
+/// the bytes ride the WS as base64, so keep it modest.
+fn max_download_bytes() -> usize {
+    std::env::var("SLACKER_MAX_DOWNLOAD_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(10 * 1024 * 1024)
+}
 
 struct State {
     db: Db,
@@ -127,6 +140,54 @@ impl State {
             // Gentle cadence so we never hammer the live tab.
             tokio::time::sleep(Duration::from_secs(2)).await;
         }
+    }
+
+    /// Download a file's bytes to disk (#35). The extension's service worker does the actual fetch
+    /// (it has the Slack session + host permissions to read files.slack.com); the daemon decodes
+    /// the base64, writes under SLACKER_FILES_DIR, and records the path. MCP supplies the resolved
+    /// url/name from the files table.
+    async fn download_file(&self, args: Value) -> Result<Value> {
+        let channel = args
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("download_file requires channel_id"))?;
+        let ts = args
+            .get("ts")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("download_file requires ts"))?;
+        let url = args
+            .get("url")
+            .and_then(|v| v.as_str())
+            .filter(|u| !u.is_empty())
+            .ok_or_else(|| anyhow!("download_file requires a file url"))?;
+        let name = args.get("name").and_then(|v| v.as_str()).unwrap_or("file");
+        let max = max_download_bytes();
+
+        // Relay to the extension SW, which fetches with the user's Slack auth and returns base64.
+        let res = self
+            .dispatch_command_timeout(
+                "download_file",
+                json!({ "url": url, "max_bytes": max }),
+                DOWNLOAD_TIMEOUT,
+            )
+            .await?;
+        let b64 = res
+            .get("bytes_b64")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("extension returned no bytes"))?;
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(b64)
+            .map_err(|e| anyhow!("bad base64 from extension: {e}"))?;
+
+        // Write under {files_dir}/{channel}/{ts}_{safe name}.
+        let safe = name.replace(['/', '\\'], "_").replace("..", "_");
+        let dir = slacker::files_dir().join(channel);
+        tokio::fs::create_dir_all(&dir).await?;
+        let path = dir.join(format!("{ts}_{safe}"));
+        tokio::fs::write(&path, &bytes).await?;
+        let path_str = path.to_string_lossy().to_string();
+        db::set_file_local_path(&self.db, channel, ts, name, url, &path_str).await?;
+        Ok(json!({ "downloaded": true, "path": path_str, "size": bytes.len() }))
     }
 
     /// Mark a thread seen (#33). MCP resolves the channel to an id and relays here via the control
@@ -297,6 +358,8 @@ async fn main() -> Result<()> {
                     "write" => st.execute_write(args).await,
                     // Thread seen-marker (#33) — a pure DB write, never touches the extension.
                     "mark_thread_seen" => st.mark_thread_seen(args).await,
+                    // File download (#35): relay fetch to the extension, then write bytes to disk.
+                    "download_file" => st.download_file(args).await,
                     // Everything else relays straight to the extension (#9).
                     _ => st.dispatch_command(&action, args).await,
                 }
