@@ -87,15 +87,9 @@
   );
   console.log("sidebar rows matched:", rows.length);
   console.log(
-    "current-channel link by id:",
+    "current-channel sidebar target by id:",
     !!document.querySelector(
-      '[data-qa="channel-sidebar-channel-' +
-        SAMPLE_ID +
-        '"], [data-qa="channel_sidebar_name_' +
-        SAMPLE_ID +
-        '"], a[href$="/' +
-        SAMPLE_ID +
-        '"]'
+      '[data-qa-channel-sidebar-channel-id="' + SAMPLE_ID + '"], [data-item-key="' + SAMPLE_ID + '"]'
     )
   );
   Array.prototype.slice.call(rows, 0, 3).forEach(function (row, i) {

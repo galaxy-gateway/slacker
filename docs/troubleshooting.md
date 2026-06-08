@@ -143,6 +143,20 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
   no matched list reports `scrollable=true` and no ancestor scrolls, the scroller selector needs
   updating in `selectors.js` for the current Slack build.
 
+## Rotator (#47) does not switch channels
+
+- Symptom: the rotator is enabled but the background tab never navigates; popup status stays
+  `nav-failed`.
+- Cause (fixed v0.17.1): the sidebar has no `<a href>` and the channel id is not where the first
+  selectors looked. The real DOM: the virtual-list item carries `id` / `data-item-key` = the channel
+  id, the inner row carries `data-qa-channel-sidebar-channel-id`, and the name span is
+  `data-qa="channel_sidebar_name_{name}"`. Slack client-routes on a **click** of the row (no href).
+- Fix: `rotator.js` resolves the row by `data-qa-channel-sidebar-channel-id` / `data-item-key` (id)
+  or `channel_sidebar_name_{name}` / text (name), then clicks it and waits for the route to change.
+- Known limitation: the sidebar is **virtualized** — a watch-list channel that is scrolled out of
+  the sidebar is not in the DOM, so it can't be clicked. Keep watch-list channels starred/visible,
+  or this needs a sidebar-scroll-to-find pass (follow-up).
+
 ## Where are downloaded files stored / download fails
 
 - File **metadata** (name, url, thumb, is_snippet) lives in the `files` table in the SQLite DB.

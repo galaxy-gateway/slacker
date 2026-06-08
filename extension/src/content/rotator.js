@@ -17,37 +17,42 @@
     return m ? m[1] : null;
   }
 
-  // Resolve the sidebar link to click for a watch-list stop. Matches by channel id first (C…/G…/D…),
-  // then falls back to matching a sidebar row by visible name text (so users can list names too).
-  function findSidebarLink(stop) {
+  // Resolve the sidebar element to click for a watch-list stop. By channel id first (C…/G…/D…),
+  // then by the name span's data-qa, then by visible name text. Slack has no <a href> in the
+  // sidebar — it client-routes on click of the row.
+  function findSidebarChannel(stop) {
     const id = stop.channel_id || "";
-    if (/^[CGD][A-Z0-9]+$/.test(id) && typeof S.sidebarChannelLink === "function") {
-      const el = document.querySelector(S.sidebarChannelLink(id));
-      if (el) return el.closest("a,[role=link],[role=button],[role=treeitem]") || el;
+    if (/^[CGD][A-Z0-9]+$/.test(id)) {
+      const el = document.querySelector(S.sidebarChannelById(id));
+      if (el) return el;
     }
-    const name = (stop.name || stop.channel_id || "").replace(/^#/, "").toLowerCase();
+    const name = (stop.name || stop.channel_id || "").replace(/^#/, "");
     if (name) {
+      const byName = document.querySelector(S.sidebarChannelByName(name));
+      if (byName) return byName.closest('[role="treeitem"]') || byName;
+      const lower = name.toLowerCase();
       for (const row of document.querySelectorAll(S.sidebarChannelRow)) {
-        if ((row.textContent || "").trim().toLowerCase().includes(name)) {
-          return row.closest("a,[role=link],[role=button],[role=treeitem]") || row;
-        }
+        if ((row.textContent || "").trim().toLowerCase() === lower) return row;
       }
     }
     return null;
   }
 
   async function navigateTo(stop) {
-    if (currentChannelId() === stop.channel_id) return true;
-    const link = findSidebarLink(stop);
-    if (!link) return false;
-    link.click();
+    const before = currentChannelId();
+    const wantId = /^[CGD][A-Z0-9]+$/.test(stop.channel_id || "") ? stop.channel_id : null;
+    if (wantId && before === wantId) return true;
+    const el = findSidebarChannel(stop);
+    if (!el) return false; // not rendered (sidebar is virtualized) or unknown channel
+    el.click();
     // Wait for Slack's router to swap the route (client-side, no reload).
     for (let i = 0; i < 20; i++) {
       await sleep(300);
-      if (currentChannelId() === stop.channel_id) return true;
+      const now = currentChannelId();
+      if (wantId ? now === wantId : now && now !== before) return true;
     }
-    // Name-based stops may land on a channel whose id we did not know — accept any route change.
-    return !!currentChannelId() && currentChannelId() !== stop.from;
+    const now = currentChannelId();
+    return !!now && now !== before;
   }
 
   function report(stop, phase) {

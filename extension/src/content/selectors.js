@@ -52,13 +52,16 @@ const SLACKER_SELECTORS = {
   // Channel header — used to derive the current channel name/id.
   channelHeaderName: '[data-qa="channel_name"], .p-view_header__channel_title',
 
-  // Sidebar channel link (#47) — clicked to client-side navigate to a channel without a full page
-  // reload (so the content script + MutationObserver survive between rotator stops). Best-effort
-  // across Slack builds; verify in the live DOM. Built per channel id.
-  sidebarChannelLink: (id) =>
-    `[data-qa="channel-sidebar-channel-${id}"], [data-qa="channel_sidebar_name_${id}"], a[href$="/${id}"], a[href*="/${id}?"]`,
-  // Every sidebar row, used for a name-text fallback when navigating by name instead of id.
-  sidebarChannelRow: '[data-qa^="channel-sidebar-channel"], [role="treeitem"], .p-channel_sidebar__channel',
+  // Sidebar channel target (#47) — clicked to client-side navigate without a full reload (so the
+  // content script + MutationObserver survive between rotator stops). There is no <a href>: the
+  // channel id lives on the virtual-list item (data-item-key / id) and the inner row
+  // (data-qa-channel-sidebar-channel-id); the name lives on the name span's data-qa. Built per id.
+  sidebarChannelById: (id) =>
+    `[data-qa-channel-sidebar-channel-id="${id}"], [data-item-key="${id}"]`,
+  // The name span's data-qa encodes the channel name: channel_sidebar_name_{name}.
+  sidebarChannelByName: (name) => `[data-qa="channel_sidebar_name_${name}"]`,
+  // Every sidebar row, for a name-text fallback when neither id nor name-data-qa matches.
+  sidebarChannelRow: '[data-qa="virtual-list-item"][role="treeitem"], [role="treeitem"], .p-channel_sidebar__channel',
   // Slack routes are /client/{TEAM}/{CHANNEL}; we parse channel id from the URL.
 
   // --- write actions (#23/#24) — the most fragile selectors; verify on real Slack ---
