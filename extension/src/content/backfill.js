@@ -8,6 +8,7 @@
 (function () {
   const S = globalThis.SLACKER_SELECTORS;
   const T = globalThis.SlackerThread;
+  const P = globalThis.SLACKER_PROTOCOL;
 
   const MAX_SCROLLS = 800; // hard cap so a multi-year channel can't run forever
   const SETTLE_MS = 750; // wait for Slack to lazy-load + render each batch
@@ -63,8 +64,69 @@
     return first ? T.tsOf(first) : null;
   }
 
-  async function run() {
+  // Open each rendered thread root's pane, scrape it, and push a THREAD frame — the channel list
+  // never renders reply content, so this is the only way to capture replies (#32). Deduped via
+  // `seen` (thread root ts). WARNING: opening a thread marks it read in Slack.
+  async function openVisibleThreads(seen) {
+    let opened = 0;
+    for (const root of document.querySelectorAll(S.messageContainer)) {
+      if (!running) break;
+      const bar = root.querySelector(S.threadReplyBar);
+      if (!bar) continue;
+      const ts = T.tsOf(root);
+      if (!ts || seen.has(ts)) continue;
+      seen.add(ts);
+      bar.click();
+      await sleep(700); // let the flexpane render + thread-reader observe
+      const thread = T.scrapeThreadPane();
+      if (thread) {
+        try {
+          chrome.runtime.sendMessage({ type: P.THREAD, data: thread });
+        } catch (e) {
+          /* SW asleep; it will pull later */
+        }
+        opened++;
+      }
+      // Close the pane to restore the channel view.
+      document.body.dispatchEvent(
+        new KeyboardEvent("keydown", { key: "Escape", code: "Escape", keyCode: 27, bubbles: true })
+      );
+      await sleep(300);
+    }
+    return opened;
+  }
+
+  // Standalone thread sweep (#32): scroll the channel newest→oldest, opening every thread root's
+  // pane to capture replies. Powers the scrape_channel_threads command. Bounded + stoppable.
+  async function sweepThreads() {
     running = true;
+    const list = findScroller();
+    if (!list) {
+      running = false;
+      return { threads: 0, reason: "no message list (open a channel first)" };
+    }
+    const seen = new Set();
+    let total = 0;
+    let scrolls = 0;
+    list.scrollTop = list.scrollHeight; // start at the newest
+    await sleep(SETTLE_MS);
+    while (running && scrolls < MAX_SCROLLS) {
+      total += await openVisibleThreads(seen);
+      progress({ running: true, done: false, scrolls, reason: `threads: ${total}` });
+      const before = list.scrollTop;
+      list.scrollTop = Math.max(0, before - Math.round(list.clientHeight * 0.85));
+      await sleep(SETTLE_MS);
+      scrolls++;
+      if (list.scrollTop === before) break; // reached the top
+    }
+    running = false;
+    progress({ running: false, done: true, scrolls, reason: `swept ${total} threads` });
+    return { threads: total, scrolls };
+  }
+
+  async function run(withThreads) {
+    running = true;
+    const seenThreads = withThreads ? new Set() : null;
     // Emit progress up-front so the popup leaves its "starting" placeholder the moment the loop
     // is actually live — a frozen 0-batches reading then unambiguously means run() never started.
     progress({ running: true, done: false, scrolls: 0, topTs: null, reason: "starting" });
@@ -115,7 +177,15 @@
         stable = 0;
       }
       lastTop = nowTop;
-      progress({ running: true, done: false, scrolls, topTs: nowTop, reason: "" });
+      // Open any thread roots now rendered, before scrolling them out of view (#32).
+      if (seenThreads) await openVisibleThreads(seenThreads);
+      progress({
+        running: true,
+        done: false,
+        scrolls,
+        topTs: nowTop,
+        reason: seenThreads ? `threads: ${seenThreads.size}` : "",
+      });
 
       if (stable >= STABLE_ROUNDS) break;
     }
@@ -135,7 +205,7 @@
       if (running) return; // already scrolling; ignore re-entry
       // Surface any unexpected throw instead of letting the listener die silently (which would
       // leave the popup frozen on its placeholder forever).
-      run().catch((e) =>
+      run(!!msg.withThreads).catch((e) =>
         progress({ running: false, done: true, scrolls: 0, reason: "error: " + (e && e.message) })
       );
     }
@@ -155,4 +225,7 @@
       progress({ running: false, done: true, scrolls: 0, reason: "ready" });
     }
   });
+
+  // Exposed for the scrape_channel_threads command (actions.js) to drive a thread sweep.
+  globalThis.SlackerBackfill = { sweepThreads };
 })();

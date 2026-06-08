@@ -192,12 +192,24 @@
     return { marked: true, note: "best-effort" };
   }
 
+  // Sweep every thread in the open channel (#32): delegates to backfill.js, which scrolls the
+  // channel and opens each thread root's pane. Requires the requested channel to be open.
+  async function scrapeChannelThreads(a) {
+    if (a.channel_id && T.parseChannelId() !== a.channel_id) {
+      throw new Error("open the requested channel first (a different channel is showing)");
+    }
+    const sweep = globalThis.SlackerBackfill && globalThis.SlackerBackfill.sweepThreads;
+    if (!sweep) throw new Error("backfill module not loaded");
+    return await sweep();
+  }
+
   const HANDLERS = {
     send_message: sendMessage,
     reply_in_thread: replyInThread,
     add_reaction: addReaction,
     mark_read: markRead,
     scrape_thread: scrapeThread,
+    scrape_channel_threads: scrapeChannelThreads,
   };
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

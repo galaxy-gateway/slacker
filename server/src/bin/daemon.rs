@@ -190,6 +190,29 @@ impl State {
         Ok(json!({ "downloaded": true, "path": path_str, "size": bytes.len() }))
     }
 
+    /// Kick off a channel-wide thread sweep (#32) without waiting for it. The sweep scrolls the
+    /// whole channel and opens every thread — far longer than the relay timeout — so we fire the
+    /// command and return; scraped THREAD frames flow back through normal ingest as they happen.
+    async fn scrape_channel_threads(&self, args: Value) -> Result<Value> {
+        let tx = self
+            .ext_tx
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| anyhow!("no Slack tab connected (open app.slack.com)"))?;
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        tx.send(Outbound::Command(Command {
+            id,
+            action: "scrape_channel_threads".to_string(),
+            args,
+        }))
+        .map_err(|_| anyhow!("extension disconnected"))?;
+        Ok(json!({
+            "started": true,
+            "note": "sweeping the open channel's threads in the background; replies stream in as they are scraped"
+        }))
+    }
+
     /// Mark a thread seen (#33). MCP resolves the channel to an id and relays here via the control
     /// socket so the daemon stays the only writer.
     async fn mark_thread_seen(&self, args: Value) -> Result<Value> {
@@ -360,6 +383,8 @@ async fn main() -> Result<()> {
                     "mark_thread_seen" => st.mark_thread_seen(args).await,
                     // File download (#35): relay fetch to the extension, then write bytes to disk.
                     "download_file" => st.download_file(args).await,
+                    // Channel-wide thread sweep (#32): fire-and-forget, results stream via ingest.
+                    "scrape_channel_threads" => st.scrape_channel_threads(args).await,
                     // Everything else relays straight to the extension (#9).
                     _ => st.dispatch_command(&action, args).await,
                 }

@@ -79,7 +79,9 @@ const backfillStart = document.getElementById("backfill-start");
 const backfillStop = document.getElementById("backfill-stop");
 const backfillStatus = document.getElementById("backfill-status");
 
-function sendToSlackTab(cmd, onMissing) {
+const backfillThreads = document.getElementById("backfill-threads");
+
+function sendToSlackTab(cmd, onMissing, extra) {
   // Target the focused tab, but only if it's actually a Slack page — otherwise the message goes
   // to a tab with no content script (or no listener) and is dropped silently.
   chrome.tabs.query({ active: true, currentWindow: true }, (tabs) => {
@@ -88,7 +90,7 @@ function sendToSlackTab(cmd, onMissing) {
       if (onMissing) onMissing();
       return;
     }
-    chrome.tabs.sendMessage(tab.id, { cmd }, () => {
+    chrome.tabs.sendMessage(tab.id, Object.assign({ cmd }, extra || {}), () => {
       // Content script not present/ready on this tab: report rather than hang.
       if (chrome.runtime.lastError && onMissing) onMissing();
     });
@@ -97,10 +99,13 @@ function sendToSlackTab(cmd, onMissing) {
 
 backfillStart.addEventListener("click", () => {
   chrome.storage.local.set({ slackerBackfill: { running: true, scrolls: 0, reason: "starting" } });
-  sendToSlackTab("startBackfill", () =>
-    chrome.storage.local.set({
-      slackerBackfill: { running: false, done: true, scrolls: 0, reason: "open and focus a Slack channel tab first" },
-    })
+  sendToSlackTab(
+    "startBackfill",
+    () =>
+      chrome.storage.local.set({
+        slackerBackfill: { running: false, done: true, scrolls: 0, reason: "open and focus a Slack channel tab first" },
+      }),
+    { withThreads: backfillThreads.checked }
   );
 });
 backfillStop.addEventListener("click", () => sendToSlackTab("stopBackfill"));

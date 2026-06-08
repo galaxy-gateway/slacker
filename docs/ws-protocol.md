@@ -105,7 +105,11 @@ worker** (not a content script) so the fetch carries the user's Slack auth and b
 `SLACKER_FILES_DIR`; and `scrape_thread` (#32) — `args: { channel_id, thread_ts }` — which scrolls the channel to bring the
 thread root into the virtualized DOM if needed, opens its pane, pushes a fresh `thread` frame, then
 replies `{ scraped: N, thread_ts }`. It still requires the right channel to be open (cross-channel
-positioning is the rotator's job, #47). The
+positioning is the rotator's job, #47). `scrape_channel_threads` (#32) — `args: { channel_id }` —
+sweeps the open channel newest→oldest, opening every thread root's pane so replies are captured
+(the channel list never renders reply content). Fire-and-forget from the daemon: the `thread`
+frames stream back through normal ingest. The backfill control (`startBackfill` with
+`withThreads: true`) opens threads the same way as it scrolls. Both mark the opened threads read. The
 daemon drives `scrape_thread` for every subscribed thread on a timer when `SLACKER_RESCRAPE_SECS`
 is set (off by default, since opening a thread marks it read in Slack), and on demand via the
 `scrape_thread` MCP tool.

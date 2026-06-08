@@ -358,6 +358,18 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
         },
         {
+            "name": "scrape_channel_threads",
+            "description": "Sweep the OPEN channel and scrape every thread's replies (#32) — the channel list never renders reply content, so this opens each thread pane in turn. The channel must be open in the live Slack tab. WARNING: opening threads marks them read in Slack. Returns { threads, scrolls }.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name (must be the open channel)" }
+                },
+                "required": ["channel"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
+        },
+        {
             "name": "download_file",
             "description": "Download a file attached to a message to local disk (#35). The extension fetches it with your Slack session; the daemon writes it under SLACKER_FILES_DIR and returns {path, size}. Capped by SLACKER_MAX_DOWNLOAD_BYTES (default 10MB). If the message has multiple files, pass name to choose one.",
             "inputSchema": {
@@ -631,6 +643,14 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
                 json!({ "channel_id": id, "thread_ts": thread_ts }),
             )
             .await
+        }
+
+        // Sweep all threads in the open channel (#32). Relays to the extension, which scrolls the
+        // channel and opens each thread pane.
+        "scrape_channel_threads" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call("scrape_channel_threads", json!({ "channel_id": id })).await
         }
 
         // Download a file's bytes (#35). Resolve the url/name from the files table here (read side),
