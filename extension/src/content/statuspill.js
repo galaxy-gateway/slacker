@@ -1,37 +1,54 @@
-// In-page status pill (Phase 7). A small, read-only overlay so you can see what Slacker is doing
-// without opening the popup — connection + current activity (scraping / rotating / backfilling) +
-// the selector-health warning. Rendered in a Shadow DOM so Slack's CSS can't touch it, and it only
-// READS chrome.storage — it never touches Slack's DOM. Click to minimize to a dot.
+// In-page status bar (Phase 7). A full-width, read-only bar pinned to the very bottom of every
+// Slack page the extension runs on (focused or background), so what Slacker is doing is always
+// visible without the popup — connection + current activity + selector-health. Rendered in a Shadow
+// DOM so Slack's CSS can't touch it, and it only READS chrome.storage — it never touches Slack's
+// DOM. Click ▾ to minimize to a small corner handle; the choice persists across pages.
 
 (function () {
   if (window.__slackerPill) return; // guard against double injection
   window.__slackerPill = true;
 
   const host = document.createElement("div");
-  host.style.cssText =
-    "position:fixed;z-index:2147483647;bottom:12px;left:12px;pointer-events:auto;";
+  host.style.cssText = "position:fixed;z-index:2147483647;inset:auto 0 0 0;pointer-events:none;";
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML =
     "<style>" +
-    ".pill{font:12px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:#1d1c1d;" +
-    "color:#fff;border-radius:14px;padding:6px 10px;display:flex;align-items:center;gap:7px;" +
-    "box-shadow:0 2px 8px rgba(0,0,0,.35);cursor:pointer;opacity:.9;user-select:none;max-width:300px;}" +
+    ".bar{pointer-events:auto;box-sizing:border-box;width:100%;" +
+    "font:12px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:#1d1c1d;" +
+    "color:#fff;padding:5px 14px;display:flex;align-items:center;gap:8px;" +
+    "box-shadow:0 -1px 6px rgba(0,0,0,.3);opacity:.96;}" +
     ".dot{width:8px;height:8px;border-radius:50%;background:#9aa;flex:none;}" +
     ".dot.on{background:#2bac76;}.dot.off{background:#e01e5a;}.dot.warn{background:#ecb22e;}" +
-    ".txt{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}" +
-    ".min{padding:7px;}.min .txt{display:none;}" +
+    ".name{font-weight:600;flex:none;}" +
+    ".txt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.92;}" +
+    ".x{pointer-events:auto;flex:none;cursor:pointer;opacity:.6;padding:0 4px;}" +
+    ".x:hover{opacity:1;}" +
+    ".handle{pointer-events:auto;position:fixed;left:10px;bottom:10px;width:22px;height:22px;" +
+    "border-radius:50%;background:#1d1c1d;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;" +
+    "display:flex;align-items:center;justify-content:center;}" +
+    ".hidden{display:none;}" +
     "</style>" +
-    '<div class="pill" id="p"><span class="dot" id="d"></span><span class="txt" id="t">Slacker</span></div>';
+    '<div class="bar" id="bar">' +
+    '<span class="dot" id="d"></span><span class="name">Slacker</span>' +
+    '<span class="txt" id="t"></span><span class="x" id="x" title="minimize">▾</span></div>' +
+    '<div class="handle hidden" id="h" title="Slacker"><span class="dot" id="d2"></span></div>';
   (document.body || document.documentElement).appendChild(host);
 
-  const pill = root.getElementById("p");
+  const bar = root.getElementById("bar");
+  const handle = root.getElementById("h");
   const dot = root.getElementById("d");
+  const dot2 = root.getElementById("d2");
   const txt = root.getElementById("t");
 
-  let minimized = false;
-  pill.addEventListener("click", () => {
-    minimized = !minimized;
-    pill.classList.toggle("min", minimized);
+  function setMinimized(min) {
+    bar.classList.toggle("hidden", min);
+    handle.classList.toggle("hidden", !min);
+  }
+  root.getElementById("x").addEventListener("click", () => {
+    chrome.storage.local.set({ slackerPillMinimized: true });
+  });
+  handle.addEventListener("click", () => {
+    chrome.storage.local.set({ slackerPillMinimized: false });
   });
 
   function render(s) {
@@ -42,20 +59,23 @@
 
     let activity;
     if (broken) {
-      activity = "⚠ selectors may be broken";
+      activity = "⚠ selectors may be broken — see docs/troubleshooting.md";
     } else if (b && b.running) {
       activity = b.reason && b.reason.indexOf("thread") === 0 ? b.reason : b.reason || "backfilling";
     } else if (s.slackerRotatorEnabled && r && r.phase && r.phase !== "done") {
       activity = (r.phase + (r.name ? ": " + r.name : "")).trim();
     } else if (!connected) {
-      activity = "daemon offline";
+      activity = "daemon offline (ws://127.0.0.1:8765) — start it with make serve";
     } else {
-      activity = "idle";
+      activity = "connected · idle";
     }
 
-    dot.className = "dot " + (broken ? "warn" : connected ? "on" : "off");
-    txt.textContent = "Slacker — " + activity;
-    pill.title = txt.textContent;
+    const cls = "dot " + (broken ? "warn" : connected ? "on" : "off");
+    dot.className = cls;
+    dot2.className = cls;
+    txt.textContent = activity;
+    bar.title = "Slacker — " + activity;
+    setMinimized(!!s.slackerPillMinimized);
   }
 
   const KEYS = [
@@ -64,6 +84,7 @@
     "slackerRotatorLast",
     "slackerRotatorEnabled",
     "slackerSelectorBroken",
+    "slackerPillMinimized",
   ];
   chrome.storage.local.get(KEYS, render);
   chrome.storage.onChanged.addListener((changes, area) => {
