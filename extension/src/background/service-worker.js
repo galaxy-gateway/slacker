@@ -206,12 +206,20 @@ const focusedTabId = () =>
   );
 
 // Pick a Slack tab that is NOT the user's focused tab, so we never hijack their live navigation.
-// If the only Slack tab is the focused one, return null and skip this tick.
+// With several background tabs, reuse one stable "dedicated" tab (persisted) so rotation does not
+// bounce between tabs. Returns null (skip the tick) when the only Slack tab is the focused one.
 async function pickScraperTab() {
   const tabs = await querySlackTabs();
-  if (!tabs.length) return null;
+  if (!tabs.length) return { tab: null, reason: "no-slack-tab" };
   const focused = await focusedTabId();
-  return tabs.find((t) => t.id !== focused) || null;
+  const candidates = tabs.filter((t) => t.id !== focused);
+  if (!candidates.length) return { tab: null, reason: "only-focused-tab" };
+  // Prefer the previously-chosen dedicated tab if it is still a valid background tab.
+  const { slackerRotatorTabId } = await getLocal(["slackerRotatorTabId"]);
+  const persisted = candidates.find((t) => t.id === slackerRotatorTabId);
+  const tab = persisted || candidates[0];
+  if (!persisted) await setLocal({ slackerRotatorTabId: tab.id });
+  return { tab, count: candidates.length };
 }
 
 async function rotateTick() {
@@ -224,8 +232,16 @@ async function rotateTick() {
   if (!cfg.slackerRotatorEnabled) return;
   const list = cfg.slackerWatchlist || [];
   if (!list.length) return;
-  const tab = await pickScraperTab();
-  if (!tab) return; // only the focused tab is open — skip rather than hijack it
+  const { tab, reason } = await pickScraperTab();
+  if (!tab) {
+    // Surface why nothing is rotating instead of silently skipping.
+    const name =
+      reason === "no-slack-tab"
+        ? "no Slack tab open"
+        : "open a 2nd Slack tab — rotator skips the one you're focused on";
+    await setLocal({ slackerRotatorLast: { phase: "no-background-tab", name } });
+    return;
+  }
   const n = list.length;
   const cursor = ((((cfg.slackerRotatorCursor ?? -1) + 1) % n) + n) % n;
   await setLocal({ slackerRotatorCursor: cursor });

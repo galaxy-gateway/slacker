@@ -38,12 +38,46 @@
     return null;
   }
 
+  // The sidebar's scrollable element — the overflow ancestor of any rendered sidebar row.
+  function sidebarScroller() {
+    const row = document.querySelector(S.sidebarChannelRow);
+    let n = row ? row.parentElement : null;
+    while (n && n !== document.body) {
+      if (n.scrollHeight > n.clientHeight + 1) {
+        const oy = getComputedStyle(n).overflowY;
+        if (oy === "auto" || oy === "scroll") return n;
+      }
+      n = n.parentElement;
+    }
+    return null;
+  }
+
+  // The sidebar is virtualized, so a watch-list channel may not be in the DOM. Scroll the sidebar
+  // (bounded) until its row renders. Returns the element or null.
+  async function findSidebarChannelScrolling(stop) {
+    let el = findSidebarChannel(stop);
+    if (el) return el;
+    const sc = sidebarScroller();
+    if (!sc) return null;
+    sc.scrollTop = 0;
+    await sleep(250);
+    for (let i = 0; i < 40; i++) {
+      el = findSidebarChannel(stop);
+      if (el) return el;
+      const before = sc.scrollTop;
+      sc.scrollTop = before + Math.round(sc.clientHeight * 0.8);
+      await sleep(250);
+      if (sc.scrollTop === before) break; // reached the bottom
+    }
+    return findSidebarChannel(stop);
+  }
+
   async function navigateTo(stop) {
     const before = currentChannelId();
     const wantId = /^[CGD][A-Z0-9]+$/.test(stop.channel_id || "") ? stop.channel_id : null;
     if (wantId && before === wantId) return true;
-    const el = findSidebarChannel(stop);
-    if (!el) return false; // not rendered (sidebar is virtualized) or unknown channel
+    const el = await findSidebarChannelScrolling(stop);
+    if (!el) return false; // unknown channel, or not joined / not in the sidebar
     el.click();
     // Wait for Slack's router to swap the route (client-side, no reload).
     for (let i = 0; i < 20; i++) {
