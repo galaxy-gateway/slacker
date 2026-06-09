@@ -293,6 +293,19 @@ fn tool_defs() -> Value {
             "annotations": write_action()
         },
         {
+            "name": "navigate_and_send",
+            "description": "Navigate the live Slack tab to a channel (by id or name), then post a message there AS THE USER (#9 + #23). One call: drives Slack's client-side routing so the channel's composer is open, then runs the message through the same write policy + in-page confirm as send_message. Use when the target channel may not be open. Note: this changes what the Slack tab is showing. Returns {sent, status, ...}.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "text": { "type": "string" }
+                },
+                "required": ["channel", "text"]
+            },
+            "annotations": write_action()
+        },
+        {
             "name": "reply_in_thread",
             "description": "Reply in a thread AS THE USER via the live Slack tab. Same gating + confirm as send_message.",
             "inputSchema": {
@@ -761,6 +774,23 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
         "send_message" => {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
             let text = s("text").ok_or_else(|| anyhow::anyhow!("text required"))?;
+            control::call(
+                "write",
+                json!({ "action": "send_message", "channel": channel, "text": text }),
+            )
+            .await
+        }
+
+        // Navigate-then-send (#9 + #23): open the channel in the live tab so its composer is the
+        // target, then relay the send through the gated write path. The gate stays authoritative;
+        // if navigation fails we never reach the write.
+        "navigate_and_send" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let text = s("text").ok_or_else(|| anyhow::anyhow!("text required"))?;
+            let id = db::resolve_channel(db, &channel)
+                .await?
+                .unwrap_or_else(|| channel.clone());
+            control::call("navigate", json!({ "channel_id": id, "name": channel })).await?;
             control::call(
                 "write",
                 json!({ "action": "send_message", "channel": channel, "text": text }),

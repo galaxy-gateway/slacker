@@ -42,6 +42,10 @@ need the daemon to drive the browser and the per-session MCP process to trigger 
 `get_extension_status` (MCP) exercises the whole chain with a `ping`. Future write/scrape tools ride
 the same relay.
 
+`navigate_and_send` (MCP, #9 + #23) is a **composite**: one MCP tool call makes two control calls in
+sequence — `navigate` (open the channel so its composer is the target) then `write`/`send_message`
+(gated). The write gate stays authoritative; a failed navigate short-circuits before any send.
+
 ## Lifecycle gotchas
 
 - **MV3 service-worker termination.** The SW is killed after ~30s idle. We mitigate with
