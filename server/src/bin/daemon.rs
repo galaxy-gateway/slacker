@@ -124,6 +124,20 @@ impl State {
         }
     }
 
+    /// Send a command to the extension without awaiting its result (fire-and-forget). Used for
+    /// long or best-effort actions (immediate watch-scrape, channel sweep).
+    async fn fire_command(&self, action: &str, args: serde_json::Value) {
+        if let Some(tx) = self.ext_tx.lock().await.clone() {
+            let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+            tx.send(Outbound::Command(Command {
+                id,
+                action: action.to_string(),
+                args,
+            }))
+            .ok();
+        }
+    }
+
     /// Evaluate the write-as-user policy (#22) for a proposed action. Does NOT record or send.
     async fn evaluate_write(&self, channel: &str, text: &str) -> Result<safety::Decision> {
         let cfg = db::get_write_config(&self.db).await?;
@@ -405,7 +419,24 @@ impl State {
         )
         .await
         .ok();
+        // Capture-now: watching a thread immediately scrapes it (best-effort; the user is usually
+        // viewing it, so the root is reachable). Background freshness is the rescrape sweep's job.
+        if subscribed {
+            self.fire_command(
+                "scrape_thread",
+                json!({ "channel_id": channel, "thread_ts": id }),
+            )
+            .await;
+        }
         Ok(json!({ "ok": true, "subscribed": subscribed }))
+    }
+
+    /// Persist the background re-scrape policy (popup-driven). The timer re-reads it each cycle.
+    async fn set_rescrape_config(&self, args: Value) -> Result<Value> {
+        let cfg: slacker::models::RescrapeConfig =
+            serde_json::from_value(args).map_err(|e| anyhow!("bad rescrape config: {e}"))?;
+        db::set_rescrape_config(&self.db, &cfg).await?;
+        Ok(json!({ "ok": true, "enabled": cfg.enabled, "interval_secs": cfg.interval_secs }))
     }
 
     async fn is_muted_channel(&self, channel: &str) -> bool {
@@ -688,6 +719,9 @@ async fn main() -> Result<()> {
                     "set_visibility" => st.set_visibility(args).await,
                     // Watch / unwatch a thread (subscribe) from UI or MCP.
                     "set_subscribed" => st.set_subscribed(args).await,
+                    // Background re-scrape policy for watched threads (popup-driven).
+                    "set_rescrape" => st.set_rescrape_config(args).await,
+                    "get_rescrape_config" => Ok(json!(db::get_rescrape_config(&st.db).await?)),
                     // Hard purge (#56) — delete rows + unlink blobs, or files-only. Local.
                     "forget" => st.forget(args).await,
                     // Mute / unmute (#55) — stop ingest for a thread/channel. Local.
@@ -720,20 +754,29 @@ async fn main() -> Result<()> {
         });
     }
 
-    // Periodic thread re-scrape (#32). Off by default — opening a thread pane marks it read in
-    // Slack, so this is opt-in via SLACKER_RESCRAPE_SECS (seconds; 0 or unset = disabled).
-    let rescrape_secs: u64 = std::env::var("SLACKER_RESCRAPE_SECS")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(0);
-    if rescrape_secs > 0 {
+    // Periodic re-scrape of watched threads (#32). Cadence comes from the popup-set RescrapeConfig
+    // (durable in the DB), falling back to SLACKER_RESCRAPE_SECS. Off by default — opening a thread
+    // marks it read in Slack. The loop re-reads config each cycle so popup changes take effect, and
+    // idles (re-checking every 60s) while disabled.
+    {
         let st = state.clone();
-        tracing::info!(every_secs = rescrape_secs, "thread re-scrape scheduler enabled");
+        let env_secs: i64 = std::env::var("SLACKER_RESCRAPE_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0);
         tokio::spawn(async move {
-            let mut tick = tokio::time::interval(Duration::from_secs(rescrape_secs));
-            tick.tick().await; // consume the immediate first tick
             loop {
-                tick.tick().await;
+                let cfg = db::get_rescrape_config(&st.db).await.unwrap_or_default();
+                let secs = if cfg.enabled {
+                    cfg.interval_secs.max(60)
+                } else {
+                    env_secs
+                };
+                if secs <= 0 {
+                    tokio::time::sleep(Duration::from_secs(60)).await; // disabled — re-check later
+                    continue;
+                }
+                tokio::time::sleep(Duration::from_secs(secs as u64)).await;
                 st.rescrape_subscribed().await;
             }
         });
@@ -890,6 +933,7 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                 "set_mute" => state.set_mute(d.args).await,
                 "set_visibility" => state.set_visibility(d.args).await,
                 "set_subscribed" => state.set_subscribed(d.args).await,
+                "set_rescrape" => state.set_rescrape_config(d.args).await,
                 "forget" => state.forget(d.args).await,
                 other => Err(anyhow!("unknown data_action: {other}")),
             };

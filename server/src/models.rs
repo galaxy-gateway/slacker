@@ -61,6 +61,30 @@ pub struct FileRow {
     pub local_path: String,
 }
 
+/// Background re-scrape policy for watched (subscribed) threads. Off by default; set from the popup
+/// and durable in `settings`, so the daemon timer keeps capturing watched threads without an env
+/// var. Only reaches threads in the open channel — pair with the rotator for multi-channel coverage.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct RescrapeConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default = "default_rescrape_secs")]
+    pub interval_secs: i64,
+}
+
+impl Default for RescrapeConfig {
+    fn default() -> Self {
+        RescrapeConfig {
+            enabled: false,
+            interval_secs: default_rescrape_secs(),
+        }
+    }
+}
+
+fn default_rescrape_secs() -> i64 {
+    300
+}
+
 /// Automatic retention policy (#59). Off by default (both 0). Age purges messages by `ingested_at`;
 /// the file cap evicts oldest downloaded blobs (keeping metadata) once total bytes exceed it.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

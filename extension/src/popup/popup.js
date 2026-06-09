@@ -253,6 +253,22 @@ function dataAction(action, args) {
   chrome.runtime.sendMessage({ cmd: "dataAction", action, args }, () => void chrome.runtime.lastError);
 }
 
+// --- Watched-thread auto re-scrape ---
+const rsEnabled = document.getElementById("rs-enabled");
+const rsMins = document.getElementById("rs-mins");
+function pushRescrape() {
+  const cfg = { enabled: rsEnabled.checked, interval_secs: (parseInt(rsMins.value, 10) || 5) * 60 };
+  chrome.storage.local.set({ slackerRescrapeConfig: cfg });
+  dataAction("set_rescrape", cfg);
+}
+[rsEnabled, rsMins].forEach((el) => el.addEventListener("change", pushRescrape));
+chrome.storage.local.get(["slackerRescrapeConfig"], (r) => {
+  const c = r.slackerRescrapeConfig;
+  if (!c) return;
+  rsEnabled.checked = !!c.enabled;
+  rsMins.value = Math.max(1, Math.round((c.interval_secs || 300) / 60));
+});
+
 function mkBtn(text, onClick, cls) {
   const b = document.createElement("button");
   b.textContent = text;

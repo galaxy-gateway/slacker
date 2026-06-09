@@ -64,6 +64,15 @@
     </section>
 
     <section>
+      <h2>Watched threads</h2>
+      <label class="ck"><input type="checkbox" id="rs-enabled" /> Auto re-scrape watched threads (background; marks them read)</label>
+      <label class="fld">Every (minutes)
+        <input type="number" id="rs-mins" min="1" value="5" />
+      </label>
+      <div class="muted">Only reaches threads in the open channel — pair with the rotator for other channels.</div>
+    </section>
+
+    <section>
       <h2>Data management <span class="danger">⚠</span></h2>
       <div class="muted">Channels Slacker has stored. Mute stops new ingest; Purge deletes stored data (irreversible). Local only — does not touch Slack.</div>
       <ul id="dm-list" class="dm"></ul>

@@ -814,6 +814,30 @@ pub async fn get_retention_config(db: &Db) -> Result<crate::models::RetentionCon
         .unwrap_or_default())
 }
 
+/// Background re-scrape policy for watched threads, or the default (off) if unset.
+pub async fn get_rescrape_config(db: &Db) -> Result<crate::models::RescrapeConfig> {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'rescrape_config'")
+            .fetch_optional(db)
+            .await?;
+    Ok(raw
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
+/// Persist the background re-scrape policy.
+pub async fn set_rescrape_config(db: &Db, cfg: &crate::models::RescrapeConfig) -> Result<()> {
+    let value = serde_json::to_string(cfg)?;
+    sqlx::query(
+        "INSERT INTO settings (key, value) VALUES ('rescrape_config', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(value)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Persist the retention policy (#59).
 pub async fn set_retention_config(db: &Db, cfg: &crate::models::RetentionConfig) -> Result<()> {
     let value = serde_json::to_string(cfg)?;
