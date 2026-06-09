@@ -26,11 +26,18 @@
     ".handle{pointer-events:auto;position:fixed;left:10px;bottom:10px;width:22px;height:22px;" +
     "border-radius:50%;background:#1d1c1d;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;" +
     "display:flex;align-items:center;justify-content:center;}" +
+    ".panel{pointer-events:auto;position:fixed;left:12px;bottom:34px;width:360px;height:min(72vh,540px);" +
+    "background:#fff;border:1px solid #cfcfcf;border-radius:8px 8px 0 0;overflow:hidden;" +
+    "box-shadow:0 6px 24px rgba(0,0,0,.32);}" +
+    ".panel iframe{width:100%;height:100%;border:0;display:block;}" +
     ".hidden{display:none;}" +
     "</style>" +
+    '<div class="panel hidden" id="panel"></div>' +
     '<div class="bar" id="bar">' +
     '<span class="dot" id="d"></span><span class="name">Slacker</span>' +
-    '<span class="txt" id="t"></span><span class="x" id="x" title="minimize">▾</span></div>' +
+    '<span class="txt" id="t"></span>' +
+    '<span class="x" id="g" title="controls">⚙</span>' +
+    '<span class="x" id="x" title="minimize">▾</span></div>' +
     '<div class="handle hidden" id="h" title="Slacker"><span class="dot" id="d2"></span></div>';
   (document.body || document.documentElement).appendChild(host);
 
@@ -39,6 +46,22 @@
   const dot = root.getElementById("d");
   const dot2 = root.getElementById("d2");
   const txt = root.getElementById("t");
+  const panel = root.getElementById("panel");
+
+  // Controls panel (#68): the popup, embedded as an iframe, expanded from the bar. Lazily created.
+  root.getElementById("g").addEventListener("click", () => {
+    chrome.storage.local.get(["slackerPanelOpen"], (r) =>
+      chrome.storage.local.set({ slackerPanelOpen: !r.slackerPanelOpen })
+    );
+  });
+  function renderPanel(open) {
+    panel.classList.toggle("hidden", !open);
+    if (open && !panel.firstChild) {
+      const frame = document.createElement("iframe");
+      frame.src = chrome.runtime.getURL("src/popup/popup.html");
+      panel.appendChild(frame);
+    }
+  }
 
   // Reserve space so the bar never overlays content: shrink Slack's app root to 100vh minus the bar
   // height. Injected into the light DOM (it must affect Slack's layout). Released when minimized.
@@ -135,6 +158,7 @@
     txt.textContent = activity;
     bar.title = "Slacker — " + activity;
     setMinimized(!!s.slackerPillMinimized);
+    renderPanel(!!s.slackerPanelOpen);
   }
 
   const KEYS = [
@@ -146,6 +170,7 @@
     "slackerUiHealth",
     "slackerMetrics",
     "slackerPillMinimized",
+    "slackerPanelOpen",
   ];
   chrome.storage.local.get(KEYS, render);
   chrome.storage.onChanged.addListener((changes, area) => {
