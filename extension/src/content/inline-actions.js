@@ -40,7 +40,15 @@
     const pane = document.querySelector(S.threadPane);
     if (!pane || pane.querySelector(".slacker-inline-actions")) return;
     const c = ctx();
-    if (!c) return; // pane not a real thread yet
+    if (!c) {
+      // Pane has messages but we couldn't parse a thread → selectors stale (#64). Empty pane
+      // (mid-render) is not a failure.
+      if (globalThis.SlackerHealth && pane.querySelectorAll(S.messageContainer).length > 0) {
+        globalThis.SlackerHealth.miss("inline-actions", "thread pane unparseable");
+      }
+      return;
+    }
+    if (globalThis.SlackerHealth) globalThis.SlackerHealth.ok("inline-actions");
 
     const host = document.createElement("div");
     host.className = "slacker-inline-actions";

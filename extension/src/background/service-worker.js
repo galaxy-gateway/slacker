@@ -167,6 +167,16 @@ function setStatus(state) {
   chrome.storage.local.set({ slackerStatus: state, slackerStatusAt: Date.now() });
 }
 
+// Toolbar badge reflects any health problem — a broken scrape selector (#40) or a missing injected
+// UI anchor (#64).
+function setHealthBadge() {
+  chrome.storage.local.get(["slackerSelectorBroken", "slackerUiBroken"], (r) => {
+    const broken = !!(r.slackerSelectorBroken || r.slackerUiBroken);
+    chrome.action.setBadgeText({ text: broken ? "!" : "" });
+    chrome.action.setBadgeBackgroundColor({ color: "#e01e5a" });
+  });
+}
+
 // Channels Slacker has seen (#57), for the popup data-management list. Kept in memory + mirrored to
 // storage; only written when a new channel or name appears (not on every message).
 let seenChannels = {};
@@ -222,10 +232,11 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     rotateTick(); // reconcile immediately on popup config change (don't wait for keepalive)
   }
   if (payload && payload.cmd === "selectorHealth") {
-    const broken = payload.state === "broken";
-    chrome.storage.local.set({ slackerSelectorBroken: broken });
-    chrome.action.setBadgeText({ text: broken ? "!" : "" });
-    chrome.action.setBadgeBackgroundColor({ color: "#e01e5a" });
+    chrome.storage.local.set({ slackerSelectorBroken: payload.state === "broken" }, setHealthBadge);
+  }
+  // UI health bus (#64): any injected element that lost its selector flips the same badge.
+  if (payload && payload.cmd === "uiHealth") {
+    chrome.storage.local.set({ slackerUiBroken: !!payload.broken }, setHealthBadge);
   }
   return false;
 });

@@ -15,11 +15,17 @@
   function poll() {
     const channel = onChannel();
     if (!channel) return;
+    const containers = document.querySelectorAll(S.messageContainer);
     const ts = [];
-    document.querySelectorAll(S.messageContainer).forEach((c) => {
+    containers.forEach((c) => {
       const t = T.tsOf(c);
       if (t) ts.push(t);
     });
+    // Rows rendered but no ts parsed → the timestamp selector is stale (#64).
+    if (globalThis.SlackerHealth) {
+      if (containers.length > 0 && ts.length === 0) globalThis.SlackerHealth.miss("backed-up", S.timestampLink);
+      else if (ts.length) globalThis.SlackerHealth.ok("backed-up");
+    }
     if (!ts.length) return;
     try {
       chrome.runtime.sendMessage({ cmd: "queryStored", channel_id: channel, ts });

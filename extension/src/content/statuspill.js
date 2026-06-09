@@ -49,6 +49,11 @@
   // for the outermost container needs adding here.
   const APP_ROOT = ".p-client_container, #client_body, .p-client, .p-workspace";
   function applyReserve(px) {
+    if (px > 0 && globalThis.SlackerHealth) {
+      // If the app-root selector matches nothing we can't reserve space — surface it (#64).
+      if (document.querySelectorAll(APP_ROOT).length > 0) globalThis.SlackerHealth.ok("status-bar-reserve");
+      else globalThis.SlackerHealth.miss("status-bar-reserve", APP_ROOT);
+    }
     reserveStyle.textContent = px
       ? APP_ROOT + "{height:calc(100vh - " + px + "px) !important;max-height:calc(100vh - " + px + "px) !important;}"
       : "";
@@ -82,9 +87,14 @@
     const b = s.slackerBackfill;
     const r = s.slackerRotatorLast;
 
+    const ui = s.slackerUiHealth || {};
+    const uiMiss = Object.keys(ui);
+
     let activity;
     if (broken) {
       activity = "⚠ selectors may be broken — see docs/troubleshooting.md";
+    } else if (uiMiss.length) {
+      activity = "⚠ UI selector missing: " + uiMiss.join(", ");
     } else if (b && b.running) {
       activity = b.reason && b.reason.indexOf("thread") === 0 ? b.reason : b.reason || "backfilling";
     } else if (s.slackerRotatorEnabled && r && r.phase && r.phase !== "done") {
@@ -109,6 +119,7 @@
     "slackerRotatorLast",
     "slackerRotatorEnabled",
     "slackerSelectorBroken",
+    "slackerUiHealth",
     "slackerPillMinimized",
   ];
   chrome.storage.local.get(KEYS, render);

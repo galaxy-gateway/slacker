@@ -18,8 +18,11 @@
   function send(payload) {
     try {
       chrome.runtime.sendMessage(payload);
+      return true;
     } catch (e) {
-      // Service worker may be asleep; it will pull on next wake. Non-fatal.
+      // Context invalidated / no receiver. Return false so the caller does NOT mark the message
+      // seen — the periodic re-scan sweep (see start()) will retry it on a later tick.
+      return false;
     }
   }
 
@@ -61,15 +64,15 @@
     if (!msg) return;
     const key = `${msg.channel_id}:${msg.ts}`;
     if (!seenMessages.has(key)) {
-      seenMessages.add(key);
-      send({ type: P.MESSAGE, data: msg });
+      // Mark seen only if the frame actually went out. A dropped send stays unmarked so the
+      // periodic re-scan sweep re-emits it, instead of being deduped into permanent loss.
+      if (send({ type: P.MESSAGE, data: msg })) seenMessages.add(key);
     }
     // Reactions can change after a message is first seen — emit on signature change.
     for (const r of msg.reactions) {
       const rkey = `${msg.channel_id}:${msg.ts}:${r.emoji}:${r.count}`;
       if (!seenReactions.has(rkey)) {
-        seenReactions.add(rkey);
-        send({
+        const ok = send({
           type: P.REACTION,
           data: {
             channel_id: msg.channel_id,
@@ -78,6 +81,7 @@
             count: r.count,
           },
         });
+        if (ok) seenReactions.add(rkey);
       }
     }
   }
@@ -196,6 +200,16 @@
     }
     observer.observe(document.body, { childList: true, subtree: true });
     initialScan();
+    // Periodic re-scan sweep. The MutationObserver watches childList/subtree only, so it misses
+    // the case where a message row already exists but its `data-ts` lands later as an ATTRIBUTE —
+    // e.g. a message we just posted ourselves, which renders optimistically with no ts and only
+    // gets one on server-confirm. Such a row parses null first (never marked seen), so a cheap
+    // re-sweep (deduped by seenMessages) re-emits it once the ts appears. Also recovers any frame
+    // dropped while the service worker was briefly asleep.
+    setInterval(() => {
+      document.querySelectorAll(S.messageContainer).forEach(emitMessage);
+      emitThreadIfOpen();
+    }, 3000);
     // Re-check selector health periodically (page is virtualized; give it time to render).
     setInterval(checkSelectorHealth, 5000);
     setTimeout(checkSelectorHealth, 2000);
