@@ -870,6 +870,24 @@ pub async fn downloaded_files_oldest_first(db: &Db) -> Result<Vec<crate::models:
     .await?)
 }
 
+/// Which of the given message `ts` (in `channel_id`) are in the DB (#58 indicator).
+pub async fn stored_ts(db: &Db, channel_id: &str, ts: &[String]) -> Result<Vec<String>> {
+    if ts.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = (0..ts.len())
+        .map(|i| format!("?{}", i + 2))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql =
+        format!("SELECT ts FROM messages WHERE channel_id = ?1 AND ts IN ({placeholders})");
+    let mut q = sqlx::query_scalar::<_, String>(&sql).bind(channel_id);
+    for t in ts {
+        q = q.bind(t);
+    }
+    Ok(q.fetch_all(db).await?)
+}
+
 /// Registry-backed thread list (#30), most-recently-active first. Optionally restrict to a channel.
 pub async fn thread_registry(
     db: &Db,

@@ -68,6 +68,14 @@ function connect() {
     if (msg.type === P.COMMAND) {
       handleCommand(msg.data || {});
     }
+    if (msg.type === P.STORED_RESULT) {
+      // Relay the backed-up set to the Slack tabs so the in-page indicator can mark rows (#58).
+      chrome.tabs.query({ url: ["https://app.slack.com/*", "https://*.slack.com/*"] }, (tabs) => {
+        (tabs || []).forEach((t) =>
+          chrome.tabs.sendMessage(t.id, { cmd: "storedResult", data: msg.data }, () => void chrome.runtime.lastError)
+        );
+      });
+    }
     if (msg.type === P.ALERT) {
       const a = msg.data || {};
       chrome.notifications.create({
@@ -188,6 +196,10 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
   // Popup data-management action (#57): mute / exclude / forget, sent to the daemon as a frame.
   if (payload && payload.cmd === "dataAction") {
     enqueue({ type: P.DATA_ACTION, data: { action: payload.action, args: payload.args || {} } });
+  }
+  // Backed-up indicator (#58): a content script asks which visible ts are stored.
+  if (payload && payload.cmd === "queryStored") {
+    enqueue({ type: P.QUERY_STORED, data: { channel_id: payload.channel_id, ts: payload.ts || [] } });
   }
   // Popup can request current status / update rules.
   if (payload && payload.cmd === "getStatus") {

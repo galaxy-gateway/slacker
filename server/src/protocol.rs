@@ -10,7 +10,8 @@ use serde::{Deserialize, Serialize};
 /// version in `hello`; the daemon replies with its own in `ack` and warns on mismatch (#46).
 /// v2 (#9): adds the `command` / `command_result` relay frames.
 /// v3 (#57): adds the `data_action` governance frame.
-pub const PROTOCOL_VERSION: u32 = 3;
+/// v4 (#58): adds `query_stored` / `stored_result` for the backed-up indicator.
+pub const PROTOCOL_VERSION: u32 = 4;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -28,6 +29,16 @@ pub enum Inbound {
     /// Local data-governance action from the popup (#57): mute / exclude / forget. The same
     /// operations MCP reaches via the control socket, but driven from the extension UI.
     DataAction(DataActionFrame),
+    /// Ask which of these message ts are stored (#58 indicator). Daemon replies `stored_result`.
+    QueryStored(QueryStored),
+}
+
+/// Which of `ts` (in `channel_id`) are in the DB — for the in-page backed-up indicator.
+#[derive(Debug, Clone, Deserialize)]
+pub struct QueryStored {
+    pub channel_id: String,
+    #[serde(default)]
+    pub ts: Vec<String>,
 }
 
 /// A governance action issued from the popup (#57). `action` selects the daemon handler
@@ -161,6 +172,14 @@ pub enum Outbound {
     Alert(AlertPush),
     /// Ask the extension to perform an action and reply with a `command_result` (#9).
     Command(Command),
+    /// Reply to `query_stored`: the subset of the queried ts that are in the DB (#58).
+    StoredResult(StoredResult),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StoredResult {
+    pub channel_id: String,
+    pub stored: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize)]

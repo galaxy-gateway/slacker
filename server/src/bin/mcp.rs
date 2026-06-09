@@ -3,6 +3,7 @@
 //! over the SQLite DB that the always-on daemon fills.
 //!
 //! Hand-rolled (no SDK) to keep the dependency surface small and the protocol explicit.
+#![recursion_limit = "512"]
 
 use anyhow::Result;
 use serde_json::{json, Value};
@@ -379,6 +380,32 @@ fn tool_defs() -> Value {
                 "properties": {
                     "channel": { "type": "string", "description": "channel id or name" },
                     "thread_ts": { "type": "string", "description": "thread root ts" }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "watch_thread",
+            "description": "Watch a thread (#31): subscribe it so the re-scrape sweep keeps its replies captured. Reversible with unwatch_thread. Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "thread_ts": { "type": "string", "description": "thread root ts" }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "unwatch_thread",
+            "description": "Undo watch_thread (#31): unsubscribe a thread.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string" },
+                    "thread_ts": { "type": "string" }
                 },
                 "required": ["channel", "thread_ts"]
             },
@@ -808,6 +835,18 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             .await
         }
         "run_retention" => control::call("run_retention", json!({})).await,
+
+        // Watch / unwatch a thread (#31). Local — relay set_subscribed to the daemon.
+        "watch_thread" | "unwatch_thread" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "set_subscribed",
+                json!({ "channel_id": id, "id": thread_ts, "subscribed": name == "watch_thread" }),
+            )
+            .await
+        }
 
         // Mute / unmute (#55). Local governance — relay set_mute to the daemon (sole writer).
         "mute_thread" | "unmute_thread" => {

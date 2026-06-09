@@ -74,6 +74,19 @@ Local only — never touches Slack. Fire-and-forget (no result frame).
 ```
 `action`: `set_mute` (#55), `set_visibility` (#54), `forget` (#56).
 
+### `query_stored` (v4, #58)
+Extension → daemon: which of these message `ts` (in `channel_id`) are stored? Daemon replies
+`stored_result`. Powers the in-page backed-up indicator.
+```json
+{ "type": "query_stored", "data": { "channel_id": "C123", "ts": ["1717600001.002", "1717600002.003"] } }
+```
+
+### `stored_result` (v4, #58)
+Daemon → extension: the subset of the queried `ts` that are in the DB.
+```json
+{ "type": "stored_result", "data": { "channel_id": "C123", "stored": ["1717600001.002"] } }
+```
+
 ### `ping`
 Keepalive. Daemon replies `pong`.
 

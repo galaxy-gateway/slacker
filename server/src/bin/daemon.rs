@@ -22,7 +22,7 @@ use slacker::control;
 use slacker::db::{self, Db};
 use slacker::models::AlertRule;
 use slacker::protocol::{
-    AckData, AlertPush, Command, CommandResult, Inbound, Outbound, PROTOCOL_VERSION,
+    AckData, AlertPush, Command, CommandResult, Inbound, Outbound, StoredResult, PROTOCOL_VERSION,
 };
 use slacker::safety;
 
@@ -378,6 +378,36 @@ impl State {
         report
     }
 
+    /// Subscribe / unsubscribe a thread (#31 work-list) from the UI or MCP — "watch this thread".
+    /// Audited as a governance action; the re-scrape sweep then keeps it captured.
+    async fn set_subscribed(&self, args: Value) -> Result<Value> {
+        let channel = args
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("set_subscribed requires channel_id"))?;
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("set_subscribed requires id (thread root ts)"))?;
+        let subscribed = args
+            .get("subscribed")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        db::set_thread_subscribed(&self.db, channel, id, subscribed).await?;
+        db::refresh_thread(&self.db, channel, id).await.ok();
+        db::record_data_action(
+            &self.db,
+            if subscribed { "subscribe" } else { "unsubscribe" },
+            "thread",
+            Some(channel),
+            Some(id),
+            "",
+        )
+        .await
+        .ok();
+        Ok(json!({ "ok": true, "subscribed": subscribed }))
+    }
+
     async fn is_muted_channel(&self, channel: &str) -> bool {
         self.muted_channels.read().await.contains(channel)
     }
@@ -656,6 +686,8 @@ async fn main() -> Result<()> {
                     "mark_thread_seen" => st.mark_thread_seen(args).await,
                     // Soft exclude / include (#54) — local governance, pure DB write.
                     "set_visibility" => st.set_visibility(args).await,
+                    // Watch / unwatch a thread (subscribe) from UI or MCP.
+                    "set_subscribed" => st.set_subscribed(args).await,
                     // Hard purge (#56) — delete rows + unlink blobs, or files-only. Local.
                     "forget" => st.forget(args).await,
                     // Mute / unmute (#55) — stop ingest for a thread/channel. Local.
@@ -857,6 +889,7 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             let res = match d.action.as_str() {
                 "set_mute" => state.set_mute(d.args).await,
                 "set_visibility" => state.set_visibility(d.args).await,
+                "set_subscribed" => state.set_subscribed(d.args).await,
                 "forget" => state.forget(d.args).await,
                 other => Err(anyhow!("unknown data_action: {other}")),
             };
@@ -865,6 +898,18 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             }
             vec![]
         }
+
+        // Backed-up indicator (#58): reply with the subset of these ts that are stored.
+        Inbound::QueryStored(q) => match db::stored_ts(&state.db, &q.channel_id, &q.ts).await {
+            Ok(stored) => vec![Outbound::StoredResult(StoredResult {
+                channel_id: q.channel_id,
+                stored,
+            })],
+            Err(e) => {
+                tracing::debug!(error = %e, "query_stored failed");
+                vec![]
+            }
+        },
 
         Inbound::Message(m) => {
             // Mute (#55): drop a muted channel's messages, or a muted thread's replies, before storing.

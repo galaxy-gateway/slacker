@@ -64,6 +64,22 @@
     };
     // Re-read the thread context at click time — the pane may have switched threads.
     menu.appendChild(
+      menuItem("Watch thread", () => {
+        const x = ctx() || c;
+        dataAction("set_subscribed", { scope: "thread", channel_id: x.channel_id, id: x.thread_ts, subscribed: true });
+        menu.style.display = "none";
+        flash("watching");
+      })
+    );
+    menu.appendChild(
+      menuItem("Include in context", () => {
+        const x = ctx() || c;
+        dataAction("set_visibility", { scope: "thread", channel_id: x.channel_id, id: x.thread_ts, excluded: false });
+        menu.style.display = "none";
+        flash("included");
+      })
+    );
+    menu.appendChild(
       menuItem("Mute thread", () => {
         const x = ctx() || c;
         dataAction("set_mute", { scope: "thread", channel_id: x.channel_id, id: x.thread_ts, muted: true });

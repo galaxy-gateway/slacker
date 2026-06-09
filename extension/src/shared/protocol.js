@@ -8,7 +8,8 @@ const SLACKER_PROTOCOL = {
   // wire-contract version; must match PROTOCOL_VERSION in server/src/protocol.rs (#46)
   // v2 (#9): adds command / command_result relay frames
   // v3 (#57): adds the data_action governance frame
-  VERSION: 3,
+  // v4 (#58): adds query_stored / stored_result for the backed-up indicator
+  VERSION: 4,
 
   // extension -> daemon
   HELLO: "hello",
@@ -19,6 +20,7 @@ const SLACKER_PROTOCOL = {
   SET_RULES: "set_rules",
   SET_WRITE_CONFIG: "set_write_config",
   DATA_ACTION: "data_action",
+  QUERY_STORED: "query_stored",
   PING: "ping",
 
   // daemon -> extension
@@ -26,6 +28,7 @@ const SLACKER_PROTOCOL = {
   ALERT: "alert",
   PONG: "pong",
   COMMAND: "command",
+  STORED_RESULT: "stored_result",
 
   // default daemon endpoint
   WS_URL: "ws://127.0.0.1:8765",
