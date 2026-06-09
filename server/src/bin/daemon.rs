@@ -44,6 +44,9 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(60);
 /// Budget for a navigate (#9): may scroll the virtualized sidebar to find the channel.
 const NAVIGATE_TIMEOUT: Duration = Duration::from_secs(45);
 
+/// Budget for org-wide search (#48): typing + waiting for Slack's search results to render.
+const SEARCH_TIMEOUT: Duration = Duration::from_secs(30);
+
 /// Cap on a single downloaded file (#35), override via SLACKER_MAX_DOWNLOAD_BYTES. Default 10 MiB —
 /// the bytes ride the WS as base64, so keep it modest.
 fn max_download_bytes() -> usize {
@@ -755,6 +758,11 @@ async fn main() -> Result<()> {
                     // give it a longer budget than a plain DOM op.
                     "navigate" => {
                         st.dispatch_command_timeout("navigate", args, NAVIGATE_TIMEOUT)
+                            .await
+                    }
+                    // Org-wide search (#48): drive Slack's search box + scrape results (longer budget).
+                    "search_slack" => {
+                        st.dispatch_command_timeout("search_slack", args, SEARCH_TIMEOUT)
                             .await
                     }
                     // Everything else relays straight to the extension (#9).

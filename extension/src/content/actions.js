@@ -294,6 +294,7 @@
     scrape_channel_threads: scrapeChannelThreads,
     navigate: navigate,
     current_view: currentView,
+    search_slack: (a) => globalThis.SlackerSearch.run(a.query, a.limit),
   };
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

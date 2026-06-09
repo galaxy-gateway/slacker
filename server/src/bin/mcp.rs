@@ -598,6 +598,19 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
         },
         {
+            "name": "search_slack",
+            "description": "Org-wide search using Slack's OWN search (not just what Slacker has stored): drives the live Slack tab's search box and scrapes the result rows. Returns { query, count, results:[{channel, ts, user, text, permalink}] }. Needs a connected Slack tab; results are limited to what renders (virtualized). Note: this changes what the Slack tab is showing.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": { "type": "string" },
+                    "limit": { "type": "integer", "default": 20, "description": "1-100" }
+                },
+                "required": ["query"]
+            },
+            "annotations": json!({ "readOnlyHint": true, "openWorldHint": true })
+        },
+        {
             "name": "navigate",
             "description": "Navigate the live Slack tab to a channel (by id or name) and scroll to the newest messages so they get scraped (#9). Drives Slack's client-side routing — no reload. Use before get_channel_history/scrape_channel_threads when the channel is not already open. Note: this changes what the Slack tab is showing.",
             "inputSchema": {
@@ -1047,6 +1060,13 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
                 json!({ "scope": "thread", "channel_id": id, "id": thread_ts, "excluded": name == "exclude_thread" }),
             )
             .await
+        }
+
+        // Org-wide search (#48): relay to the extension, which drives Slack's search + scrapes.
+        "search_slack" => {
+            let query = s("query").ok_or_else(|| anyhow::anyhow!("query required"))?;
+            let limit = i("limit").unwrap_or(20).clamp(1, 100);
+            control::call("search_slack", json!({ "query": query, "limit": limit })).await
         }
 
         // Navigate the live Slack tab to a channel (#9). Resolve to an id, pass the original token

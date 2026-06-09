@@ -61,6 +61,15 @@ const SLACKER_SELECTORS = {
   // Channel header — used to derive the current channel name/id.
   channelHeaderName: '[data-qa="channel_name"], .p-view_header__channel_title',
 
+  // Org-wide search (#48) — drive Slack's own search box + scrape results. Best-effort; verify live.
+  searchInput:
+    '[data-qa="search_input"], [data-qa="top_nav_search"] input, [data-qa="jumper-input"], input[aria-label*="Search" i], input[data-qa="search-input"]',
+  // A result row in the search view. Distinct DOM from channel messages; reuses the message helpers
+  // best-effort for sender/text/permalink.
+  searchResultRow:
+    '[data-qa="search_message"], [data-qa="search-result"], .c-search_message, [data-qa="message_container"]',
+  searchResultsView: '[data-qa="search_view"], [data-qa="search_results"], .p-search_page',
+
   // Sidebar channel target (#47) — clicked to client-side navigate without a full reload (so the
   // content script + MutationObserver survive between rotator stops). There is no <a href>: the
   // channel id lives on the virtual-list item (data-item-key / id) and the inner row

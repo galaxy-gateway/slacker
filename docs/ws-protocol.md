@@ -136,7 +136,9 @@ forwarded to the active Slack tab's content script.
 ```json
 { "type": "command", "data": { "id": 1, "action": "ping", "args": {} } }
 ```
-Known `action`s: `ping`; `navigate` (#9) — `args: { channel_id, name }` — drives Slack's
+Known `action`s: `ping`; `search_slack` (#48) — `args: { query, limit }` — drives Slack's own search
+box and scrapes result rows, replying `{ query, count, results:[{channel, ts, user, text, permalink}] }`
+(changes the tab's view); `navigate` (#9) — `args: { channel_id, name }` — drives Slack's
 client-side routing to a channel and scrolls to the newest messages (reuses the rotator nav); the
 write actions `send_message` / `reply_in_thread` / `add_reaction` / `mark_read` (#23/#24); `download_file` (#35) — `args: { url, max_bytes }`, handled in the **service
 worker** (not a content script) so the fetch carries the user's Slack auth and bypasses page CORS to
