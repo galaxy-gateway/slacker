@@ -1,8 +1,8 @@
 # Roadmap — feature enhancements
 
-Status: planning. Current shipped baseline (v0.1.0): DOM-scrape extension → WS → daemon (SQLite +
-alert engine) → stdio MCP read tools. Everything below is **proposed**, grouped by phase. Each item
-notes *what / why / where / approach / risk*.
+Status: phases 0–3, 5, 6 shipped; phase 7 in progress; phases 8–10 proposed (epics #79, #80, #81).
+Original baseline (v0.1.0): DOM-scrape extension → WS → daemon (SQLite + alert engine) → stdio MCP
+read tools. Items are grouped by phase; each notes *what / why / where / approach / risk*.
 
 Source-of-truth files referenced:
 - Extension: `extension/src/content/{scraper,selectors,thread-reader}.js`,
@@ -162,6 +162,86 @@ Server-provided MCP prompt templates (`prompts/get`) + a documented prompt cookb
 
 ---
 
+## Phase 8 — goal-aware triage & relevance (epic #79)
+
+End goal: an agent that manages the workspace needs to know what *matters*. Today everything is
+ingested and the agent re-evaluates every thread each session; there is no place to store goals, no
+per-message relevance state, and no record of why something was deemed irrelevant. The closest
+primitives (`threads.excluded`, `threads.muted`, `channels.muted`) are structural, not semantic.
+
+- **Goal registry** (#82). `goals` table (title, description, priority, enabled) + CRUD MCP tools.
+  *Why:* relevance is meaningless without a yardstick. Kept dumb on purpose — semantic matching is
+  the agent's job, not the schema's. *Where:* migration `0010_goals.sql`, `db.rs`, `mcp.rs`.
+- **Per-message triage** (#83). `message_triage` side table keyed `(channel_id, ts)`: status
+  (`irrelevant` / `handled` / `needs_action` / `delegated` / `watching`), goal_id, reason.
+  Tools: `triage_message`, `bulk_triage`, `untriage_message`. *Why:* decide once, persist forever.
+- **Decision log** (#84). Append-only `agent_decisions` (message, goal, action, reason) — the *why*
+  behind every triage call and write. Audit + the agent's cross-session memory.
+- **Triage-aware reads** (#85). All message-returning tools default-exclude `irrelevant`/`handled`;
+  `include_triaged` / `triage_status` params override. **The payoff item** — without it triage is
+  inert metadata. Returned messages carry their triage state so the agent never re-judges blind.
+- **Goal-scoped alert rules** (#86). `goal_id` on `alert_rules`/`alerts` + new `goal_candidate` rule
+  kind that feeds candidates to the agent for semantic judgment instead of paging the human.
+- **Triage queue + cursor** (#87). `get_triage_queue` — one ranked worklist call (alerts > mentions >
+  watched threads > new) — plus a per-agent `ingested_at` cursor so each run starts where the last
+  stopped.
+- **Risk:** filter-by-default changes read-tool semantics — document visibility rules precisely;
+  FTS join must not lose the index (query-plan test).
+
+---
+
+## Phase 9 — unattended autonomy & write governance (epic #80)
+
+The write gate is built for an attended session: per-write in-page confirm, or `skip_confirm` which
+removes the human entirely. Unattended operation needs the middle mode plus accountability.
+
+- **Agent attribution** (#88). Session id + `SLACKER_AGENT_NAME` threaded through every control
+  request; stamped on `outbound_actions` / `data_actions` / triage rows. Do first — cheap, and
+  everything later wants it.
+- **Approval queue** (#89). New write-policy mode `queue`: gate runs, then the write parks as
+  status `queued`; human approves/rejects in batch from the popup (re-gated on approval, TTL
+  expiry). Approval authority stays human-only — no MCP tool can flip queued → sent.
+- **Per-tool write tiers** (#90). Per-tool mode/allowlist overrides: reactions `auto`, replies
+  `queue`, channel messages `queue` + allowlist. Lets autonomy ramp gradually.
+- **Undo path** (#91). Capture sent-message ts/permalink onto the audit row; `retract_message`
+  deletes own messages (gated, attribution-checked). Bounds the permanence of mistakes.
+- **Scheduled runs** (#92). `get_pending_count` cheap wake-check, `triage_run` MCP prompt, and
+  `docs/autonomy.md`: the wake → drain queue → triage vs goals → propose writes → advance cursor
+  loop, with the recommended starter policy.
+- Also in scope: **#49** (navigate + verify target channel before write — wrong-channel guard).
+- **Risk:** approval queue touches all three protocol files + popup; stale queued writes are worse
+  than none (hence TTL); DOM-based retract is fragile — scope to delete-own-message only.
+
+---
+
+## Phase 10 — security & reliability hardening (epic #81)
+
+An agent acting on partial or attacker-influenced data is the failure mode this phase prevents.
+
+- **Socket auth** (#93). Shared token (file mode 0600, `SLACKER_TOKEN` override) required in the WS
+  `hello` and on every control request; enforce 0600 on socket/DB/token; startup perm audit. Closes
+  the any-local-process injection hole. Do first.
+- **Threat model doc** (#94). `docs/threat-model.md` — prompt injection via Slack message content is
+  the headline attack; maps each containment layer to the feature implementing it (goals-not-messages
+  as instruction source, gate, queue, tiers, attribution, retraction) and names accepted residual
+  risks.
+- **Ingest staleness watchdog** (#95). Content-script heartbeat (visibility + per-selector match
+  counts) + daemon staleness check → named-selector issue on the popup Status tab;
+  `get_extension_status` gains `stale` / `broken_selectors` so autonomous runs report instead of
+  acting on a frozen view.
+- **Coverage watermarks** (#96). `channels.oldest_ts` + `backfill_done` maintained by contiguous
+  backfill runs; summaries expose coverage; history queries past the watermark return
+  `coverage_warning`. Distinguishes "no discussion" from "never scraped".
+- **Queue-loss accounting** (#97). Service-worker outbound queue drops (cap 5000) and SW-death
+  losses are counted and reported on reconnect — no more silent DB holes.
+- **Tests** (#98, extends #45). Safety-gate e2e smoke scenarios (dry-run / disabled / allowlist /
+  broadcast / rate-limit / queue) with frame-level assertions, plus jsdom selector fixture tests so
+  a `selectors.js` break fails `make test-ext` instead of production.
+- **Risk:** token rollout must fail visibly (Status-tab issue), not silent reconnect-loop; fixture
+  tests need a mechanical injectable-root refactor of the parsers.
+
+---
+
 ## Cross-cutting
 
 - **Tests.** Extend `scripts/smoke.sh` per phase; add Rust unit tests for `alerts::evaluate`, FTS
@@ -175,12 +255,16 @@ Server-provided MCP prompt templates (`prompts/get`) + a documented prompt cookb
 
 ## Suggested order / priority
 
-1. **Phase 0** (relay) — unblocks 3, 5, 6 live features.
-2. **Phase 1** (read tools + FTS) — immediate agent value, low risk.
+1. **Phase 0** (relay) — unblocks 3, 5, 6 live features. ✅
+2. **Phase 1** (read tools + FTS) — immediate agent value, low risk. ✅
 3. **Phase 4 + Phase 2 prompts/resources** — ergonomics on top of richer reads.
-4. **Phase 5** (threads) and **Phase 6** (files) — depth.
-5. **Phase 3** (write-as-user) — highest value but gate carefully; ship after relay + safety model.
+4. **Phase 5** (threads) and **Phase 6** (files) — depth. ✅
+5. **Phase 3** (write-as-user) — highest value but gate carefully; ship after relay + safety model. ✅
 6. **Phase 7** (extension UX) — ongoing, interleave.
+7. **Phase 8** (triage) — the semantic layer; start with #82 + #83 (independent, small) → #85 → #87.
+8. **Phase 9** (autonomy/governance) — #88 first (cheap), #89 before any unattended writes.
+9. **Phase 10** (hardening) — #93 + #94 early (cheap, close real holes); #95/#98 before relying on
+   scheduled runs; interleave with 8/9 rather than after.
 
 ## Open decisions (confirm before building)
 
