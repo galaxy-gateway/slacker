@@ -152,3 +152,8 @@ frames stream back through normal ingest. The backfill control (`startBackfill` 
 daemon drives `scrape_thread` for every subscribed thread on a timer when `SLACKER_RESCRAPE_SECS`
 is set (off by default, since opening a thread marks it read in Slack), and on demand via the
 `scrape_thread` MCP tool.
+
+`current_view` (#9) — `args: {}` — reports what the live tab is showing without mutating it: an open
+thread pane wins over the channel behind it. Replies `{ kind: thread, channel_id, channel_name,
+thread_ts }`, `{ kind: channel, channel_id, channel_name }`, or `{ kind: none, reason }`. Identity
+only — the `summarize_open` MCP tool then reads the thread/channel content from the local store.

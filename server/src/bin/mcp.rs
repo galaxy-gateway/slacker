@@ -199,6 +199,12 @@ fn tool_defs() -> Value {
             "annotations": read_only()
         },
         {
+            "name": "summarize_open",
+            "description": "Summarize whatever the live Slack tab is currently showing (#9) — no args. Asks the extension what is on screen: if a thread pane is open it returns that thread, otherwise the current channel. Thread result: {kind: thread, channel_id, channel_name, thread_ts, state, messages}. Channel result: {kind: channel, channel_id, channel_name, summary:{message_count, participant_count, thread_count, top_participants, ...}}. The caller writes any prose summary. Returns {kind: none} when nothing summarizable is open. Reads come from the local store, so open the channel/thread (or navigate + scrape) first if it has not been ingested yet.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
+        },
+        {
             "name": "get_user_activity",
             "description": "A user's messages across all channels, newest first. Supports pagination + time bounds.",
             "inputSchema": {
@@ -701,6 +707,45 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             Ok(json!(db::channel_summary(db, &id, i("since")).await?))
+        }
+
+        // Summarize whatever the live tab is showing (#9). Ask the extension for the current view,
+        // then read the thread/channel from the local store. Identity comes from the page; content
+        // comes from the DB (same as get_thread / get_channel_summary).
+        "summarize_open" => {
+            let view = control::call("current_view", json!({})).await?;
+            let str_at = |k: &str| {
+                view.get(k)
+                    .and_then(|v| v.as_str())
+                    .unwrap_or_default()
+                    .to_string()
+            };
+            match view.get("kind").and_then(|v| v.as_str()) {
+                Some("thread") => {
+                    let id = str_at("channel_id");
+                    let thread_ts = str_at("thread_ts");
+                    let messages = db::thread(db, &id, &thread_ts).await?;
+                    let state = db::thread_state(db, &id, &thread_ts).await?;
+                    Ok(json!({
+                        "kind": "thread",
+                        "channel_id": id,
+                        "channel_name": str_at("channel_name"),
+                        "thread_ts": thread_ts,
+                        "state": state,
+                        "messages": attach_files(db, messages).await,
+                    }))
+                }
+                Some("channel") => {
+                    let id = str_at("channel_id");
+                    Ok(json!({
+                        "kind": "channel",
+                        "channel_id": id,
+                        "channel_name": str_at("channel_name"),
+                        "summary": db::channel_summary(db, &id, None).await?,
+                    }))
+                }
+                _ => Ok(json!({ "kind": "none", "reason": view.get("reason") })),
+            }
         }
 
         "get_user_activity" => {

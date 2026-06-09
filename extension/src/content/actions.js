@@ -265,6 +265,26 @@
     return { navigated: true, channel_id: T.parseChannelId() };
   }
 
+  // Report what the live tab is currently showing so an agent can summarize it without naming a
+  // channel (#9). Prefer an open thread pane over the channel behind it. Identity only — the MCP
+  // side reads the actual messages/stats from the DB.
+  async function currentView() {
+    const pane = T.scrapeThreadPane && T.scrapeThreadPane();
+    if (pane && pane.channel_id && pane.thread_ts) {
+      return {
+        kind: "thread",
+        channel_id: pane.channel_id,
+        channel_name: pane.channel_name || "",
+        thread_ts: pane.thread_ts,
+      };
+    }
+    const cid = T.parseChannelId();
+    if (T.realChannelId(cid)) {
+      return { kind: "channel", channel_id: cid, channel_name: T.channelName() };
+    }
+    return { kind: "none", reason: "no channel or thread is open in the current view" };
+  }
+
   const HANDLERS = {
     send_message: sendMessage,
     reply_in_thread: replyInThread,
@@ -273,6 +293,7 @@
     scrape_thread: scrapeThread,
     scrape_channel_threads: scrapeChannelThreads,
     navigate: navigate,
+    current_view: currentView,
   };
 
   chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
