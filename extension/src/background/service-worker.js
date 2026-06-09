@@ -165,17 +165,26 @@ function scheduleReconnect() {
 }
 
 function setStatus(state) {
-  chrome.storage.local.set({ slackerStatus: state, slackerStatusAt: Date.now() });
+  chrome.storage.local.set({ slackerStatus: state, slackerStatusAt: Date.now() }, updateBadge);
 }
 
-// Toolbar badge reflects any health problem — a broken scrape selector (#40) or a missing injected
-// UI anchor (#64).
-function setHealthBadge() {
-  chrome.storage.local.get(["slackerSelectorBroken", "slackerUiBroken"], (r) => {
-    const broken = !!(r.slackerSelectorBroken || r.slackerUiBroken);
-    chrome.action.setBadgeText({ text: broken ? "!" : "" });
-    chrome.action.setBadgeBackgroundColor({ color: "#e01e5a" });
-  });
+// Toolbar icon badge (#67): a health problem (broken scrape selector #40 or missing injected-UI
+// anchor #64) shows ! on red and takes priority; otherwise a dot shows daemon connection —
+// green = connected, grey = down.
+function updateBadge() {
+  chrome.storage.local.get(
+    ["slackerStatus", "slackerSelectorBroken", "slackerUiBroken"],
+    (r) => {
+      if (r.slackerSelectorBroken || r.slackerUiBroken) {
+        chrome.action.setBadgeText({ text: "!" });
+        chrome.action.setBadgeBackgroundColor({ color: "#e01e5a" });
+        return;
+      }
+      const connected = r.slackerStatus === "connected";
+      chrome.action.setBadgeText({ text: "●" });
+      chrome.action.setBadgeBackgroundColor({ color: connected ? "#2bac76" : "#9aa0a6" });
+    }
+  );
 }
 
 // Channels Slacker has seen (#57), for the popup data-management list. Kept in memory + mirrored to
@@ -237,11 +246,11 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     rotateTick(); // reconcile immediately on popup config change (don't wait for keepalive)
   }
   if (payload && payload.cmd === "selectorHealth") {
-    chrome.storage.local.set({ slackerSelectorBroken: payload.state === "broken" }, setHealthBadge);
+    chrome.storage.local.set({ slackerSelectorBroken: payload.state === "broken" }, updateBadge);
   }
   // UI health bus (#64): any injected element that lost its selector flips the same badge.
   if (payload && payload.cmd === "uiHealth") {
-    chrome.storage.local.set({ slackerUiBroken: !!payload.broken }, setHealthBadge);
+    chrome.storage.local.set({ slackerUiBroken: !!payload.broken }, updateBadge);
   }
   return false;
 });
@@ -373,5 +382,6 @@ chrome.storage.local.get(["slackerRules", "slackerWriteConfig"], (r) => {
   writeConfig = r.slackerWriteConfig || null;
   connect();
 });
+updateBadge(); // reflect last-known state immediately on (re)start
 chrome.runtime.onStartup.addListener(connect);
 chrome.runtime.onInstalled.addListener(connect);
