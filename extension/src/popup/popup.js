@@ -11,6 +11,34 @@ let rules = [];
 
 const warnSelectors = document.getElementById("warn-selectors");
 const warnProtocol = document.getElementById("warn-protocol");
+const warnUiHealth = document.getElementById("warn-uihealth");
+const warnUiHealthList = document.getElementById("warn-uihealth-list");
+const warnUiHealthDismiss = document.getElementById("warn-uihealth-dismiss");
+
+// UI-health (selector-miss) warnings live here in the Status tab rather than the in-page status
+// line. A miss is shown only while its count exceeds the count recorded when it was last dismissed,
+// so Ignore hides current warnings but they resurface if the selector misses again (per-session).
+function visibleUiHealth(ui, ignored) {
+  return Object.keys(ui || {}).filter((k) => (ui[k].count || 0) > ((ignored || {})[k] || 0));
+}
+function renderUiHealth(ui, ignored) {
+  const keys = visibleUiHealth(ui, ignored);
+  warnUiHealth.hidden = keys.length === 0;
+  warnUiHealthList.innerHTML = "";
+  keys.forEach((k) => {
+    const div = document.createElement("div");
+    div.textContent = `⚠ UI selector missing: ${k} (${ui[k].selector || "?"})`;
+    warnUiHealthList.appendChild(div);
+  });
+}
+warnUiHealthDismiss.addEventListener("click", () => {
+  chrome.storage.local.get(["slackerUiHealth", "slackerUiHealthIgnored"], (r) => {
+    const ui = r.slackerUiHealth || {};
+    const ignored = r.slackerUiHealthIgnored || {};
+    Object.keys(ui).forEach((k) => (ignored[k] = ui[k].count || 0));
+    chrome.storage.local.set({ slackerUiHealthIgnored: ignored }, refreshStatus);
+  });
+});
 
 // Vertical-tab navigation (#68): show one mode's section at a time; remember the last tab.
 function activateTab(tab) {
@@ -31,7 +59,7 @@ function refreshStatus() {
     queuedEl.textContent = "queued: " + (res.queued ?? 0);
   });
   chrome.storage.local.get(
-    ["slackerSelectorBroken", "slackerProtocolMismatch"],
+    ["slackerSelectorBroken", "slackerProtocolMismatch", "slackerUiHealth", "slackerUiHealthIgnored"],
     (r) => {
       warnSelectors.hidden = !r.slackerSelectorBroken;
       const pm = r.slackerProtocolMismatch;
@@ -41,6 +69,7 @@ function refreshStatus() {
       } else {
         warnProtocol.hidden = true;
       }
+      renderUiHealth(r.slackerUiHealth, r.slackerUiHealthIgnored);
     }
   );
 }

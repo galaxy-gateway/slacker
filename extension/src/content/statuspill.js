@@ -37,6 +37,7 @@
     '<div class="bar" id="bar">' +
     '<span class="dot" id="d"></span><span class="name">Slacker</span>' +
     '<span class="txt" id="t"></span>' +
+    '<span class="ico hidden" id="w" title="UI selector warnings — click for details">⚠</span>' +
     '<span class="ico" id="g" title="expand controls">⌃</span>' +
     '<span class="ico" id="x" title="hide bar">—</span></div>' +
     '<div class="handle hidden" id="h" title="Slacker"><span class="dot" id="d2"></span></div>';
@@ -49,6 +50,13 @@
   const txt = root.getElementById("t");
   const panel = root.getElementById("panel");
   const gBtn = root.getElementById("g");
+  const wBtn = root.getElementById("w");
+
+  // Clicking the ⚠ badge opens the controls panel on the Status tab, where the warnings live with
+  // an Ignore button — they are no longer dumped into the activity line.
+  wBtn.addEventListener("click", () => {
+    chrome.storage.local.set({ slackerPanelOpen: true, slackerActiveTab: "status" });
+  });
 
   // Controls panel (#68): the popup, embedded as an iframe, expanded from the bar. Lazily created.
   gBtn.addEventListener("click", () => {
@@ -154,14 +162,19 @@
     const b = s.slackerBackfill;
     const r = s.slackerRotatorLast;
 
+    // Visible UI-health misses = those whose count exceeds the dismissed count (see popup.js).
+    // These surface as the ⚠ badge + the Status tab, NOT inline in the activity line.
     const ui = s.slackerUiHealth || {};
-    const uiMiss = Object.keys(ui);
+    const ignored = s.slackerUiHealthIgnored || {};
+    const uiMiss = Object.keys(ui).filter((k) => (ui[k].count || 0) > (ignored[k] || 0));
+    wBtn.classList.toggle("hidden", uiMiss.length === 0);
+    wBtn.title = uiMiss.length
+      ? "UI selector missing: " + uiMiss.join(", ") + " — click for details"
+      : "";
 
     let activity;
     if (broken) {
       activity = "⚠ selectors may be broken — see docs/troubleshooting.md";
-    } else if (uiMiss.length) {
-      activity = "⚠ UI selector missing: " + uiMiss.join(", ");
     } else if (b && b.running) {
       activity = b.reason && b.reason.indexOf("thread") === 0 ? b.reason : b.reason || "backfilling";
     } else if (s.slackerRotatorEnabled && r && r.phase && r.phase !== "done") {
@@ -172,7 +185,7 @@
       activity = metricsStr(s.slackerMetrics);
     }
 
-    const cls = "dot " + (broken ? "warn" : connected ? "on" : "off");
+    const cls = "dot " + (broken || uiMiss.length ? "warn" : connected ? "on" : "off");
     dot.className = cls;
     dot2.className = cls;
     txt.textContent = activity;
@@ -188,6 +201,7 @@
     "slackerRotatorEnabled",
     "slackerSelectorBroken",
     "slackerUiHealth",
+    "slackerUiHealthIgnored",
     "slackerMetrics",
     "slackerPillMinimized",
     "slackerPanelOpen",

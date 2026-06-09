@@ -32,13 +32,29 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
   `[data-qa="search_expand"]` ("Show more") is clicked — `search.js` now clicks all of them before
   scraping (`searchResultExpand`).
 
+## UI selector warnings (the ⚠ badge / status bar)
+
+- Selector-miss warnings (UI-health, #64) now show in the **popup → Status tab**, not inline in the
+  in-page status line. The bottom bar shows a small **⚠ badge** (and an amber dot) when there are
+  active warnings; click it to open the Status tab with the details and an **Ignore for session**
+  button.
+- **Ignore for session** records the current miss count per component (`slackerUiHealthIgnored`); the
+  warning stays hidden until that selector misses *again* (count increases), so a genuinely new
+  break still surfaces.
+- Health state is rehydrated from `chrome.storage` on page load, so a miss recorded in a prior
+  session is cleared once the selector recovers (a later `ok()` can find and delete it). If a warning
+  seems stuck, reload the Slack tab and trigger the relevant action once to let it clear.
+
 ## Org-wide search (search_slack) fails or returns truncated text
 
-- **`search input not found after opening search`** — the top-nav search button *toggles* the
-  modal, so a single click can close an already-open one; and on the `/search` results view the
-  field is absent until the trigger is clicked. `run()` (`content/search.js`) clicks the trigger
-  with a one-shot retry to recover from a toggle. If it still fails, the search field selector is
-  stale — re-probe the live DOM and update `searchInput` in `selectors.js`.
+- **`search input not found after opening search`** — the top-nav search button opens on the
+  pointer/mouse event sequence, NOT on a bare `click` event, so `element.click()` never opens it
+  (verified live: `.click()` leaves the modal closed; `pointerdown→mousedown→pointerup→mouseup→click`
+  opens it). `run()` (`content/search.js`) dispatches that full sequence via `realClick()`. The
+  button also *toggles*, so `run()` retries once to recover from a click that closed an already-open
+  modal, and on the `/search` results view the field is absent until the trigger is clicked. If it
+  still fails, the search field selector is stale — re-probe the live DOM (the field is
+  `div[data-qa="texty_input"][aria-label="Query"]`) and update `searchInput` in `selectors.js`.
 - **`search button not found and Cmd/Ctrl+G fallback failed`** — the top-nav search button was
   absent (narrow/responsive layout collapses it into a menu, or a fullscreen surface like a huddle
   hides it) and the keyboard-shortcut fallback did not open the field either (synthetic key events

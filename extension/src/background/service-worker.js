@@ -252,11 +252,28 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
   if (payload && payload.cmd === "selectorHealth") {
     chrome.storage.local.set({ slackerSelectorBroken: payload.state === "broken" }, updateBadge);
   }
-  // UI health bus (#64): any injected element that lost its selector flips the same badge.
+  // UI health bus (#64): any injected element that lost its selector flips the same badge — but
+  // only for misses the user has not dismissed (count must exceed the ignored count; see popup.js).
   if (payload && payload.cmd === "uiHealth") {
-    chrome.storage.local.set({ slackerUiBroken: !!payload.broken }, updateBadge);
+    recomputeUiBroken();
   }
   return false;
+});
+
+// Recompute slackerUiBroken from health vs the per-component ignored counts, then refresh the badge.
+function recomputeUiBroken() {
+  chrome.storage.local.get(["slackerUiHealth", "slackerUiHealthIgnored"], (r) => {
+    const ui = r.slackerUiHealth || {};
+    const ig = r.slackerUiHealthIgnored || {};
+    const visible = Object.keys(ui).some((k) => (ui[k].count || 0) > (ig[k] || 0));
+    chrome.storage.local.set({ slackerUiBroken: visible }, updateBadge);
+  });
+}
+// Dismissing in the popup writes slackerUiHealthIgnored; recompute the badge live so it clears.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && ("slackerUiHealthIgnored" in changes || "slackerUiHealth" in changes)) {
+    recomputeUiBroken();
+  }
 });
 
 // --- Channel/thread rotator (#47) ---

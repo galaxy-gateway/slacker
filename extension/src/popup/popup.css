@@ -11,6 +11,8 @@ h2 ~ h2 { margin-top: 16px; }
 .muted { color: #9b9b9b; font-size: 11px; }
 .warn { margin-top: 6px; padding: 6px 8px; background: #3a1f27; border: 1px solid #e01e5a; border-radius: 4px; font-size: 11px; color: #f3b6c4; }
 .warn code { background: #50232f; padding: 0 3px; border-radius: 3px; }
+.warn-dismiss { margin-top: 6px; font-size: 11px; padding: 3px 8px; background: #50232f; color: #f3b6c4; border: 1px solid #e01e5a; border-radius: 4px; cursor: pointer; }
+.warn-dismiss:hover { background: #6a2f3f; }
 .danger { color: #ff6b8a; }
 
 /* Vertical-tab layout: rail on the left, active mode on the right. */

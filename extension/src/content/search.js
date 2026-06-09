@@ -11,6 +11,17 @@
   const H = globalThis.SlackerHealth;
   const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+  // The top-nav search button opens on the pointer/mouse event sequence, NOT on a bare click event,
+  // so element.click() (which fires only `click`) never opens it. Dispatch the full sequence the
+  // way a real pointer would. Verified live: .click() => modal stays closed, this => modal opens.
+  function realClick(el) {
+    const opts = { bubbles: true, cancelable: true, view: window };
+    for (const type of ["pointerdown", "mousedown", "pointerup", "mouseup", "click"]) {
+      const Ctor = type.startsWith("pointer") && window.PointerEvent ? PointerEvent : MouseEvent;
+      el.dispatchEvent(new Ctor(type, opts));
+    }
+  }
+
   // Slack opens search with Cmd/Ctrl+G even when the top-nav button is hidden (narrow layouts,
   // huddles, etc.). Best-effort fallback: synthetic key events are isTrusted=false, so Slack's
   // global handler may ignore them — the trigger click stays primary.
@@ -50,7 +61,7 @@
       // Open via the button (with a toggle-recovery retry); if the button is absent, fall back to
       // the Cmd/Ctrl+G shortcut so a hidden trigger does not become a hard failure.
       for (let attempt = 0; attempt < 2 && !input; attempt++) {
-        if (trigger) trigger.click();
+        if (trigger) realClick(trigger);
         else openViaShortcut();
         for (let i = 0; i < 14 && !input; i++) {
           await sleep(150);
