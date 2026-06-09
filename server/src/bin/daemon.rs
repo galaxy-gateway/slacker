@@ -22,7 +22,8 @@ use slacker::control;
 use slacker::db::{self, Db};
 use slacker::models::AlertRule;
 use slacker::protocol::{
-    AckData, AlertPush, Command, CommandResult, Inbound, Outbound, StoredResult, PROTOCOL_VERSION,
+    AckData, AlertPush, Command, CommandResult, Inbound, Outbound, StoredResult, ThreadStateResult,
+    PROTOCOL_VERSION,
 };
 use slacker::safety;
 
@@ -970,6 +971,25 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                 vec![]
             }
         },
+
+        // Inline-button state (#65): reply with the thread's governance flags.
+        Inbound::QueryThreadState(q) => {
+            match db::thread_flags(&state.db, &q.channel_id, &q.thread_ts).await {
+                Ok((muted, excluded, subscribed)) => {
+                    vec![Outbound::ThreadState(ThreadStateResult {
+                        channel_id: q.channel_id,
+                        thread_ts: q.thread_ts,
+                        muted,
+                        excluded,
+                        subscribed,
+                    })]
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "query_thread_state failed");
+                    vec![]
+                }
+            }
+        }
 
         Inbound::Message(m) => {
             // Mute (#55): drop a muted channel's messages, or a muted thread's replies, before storing.

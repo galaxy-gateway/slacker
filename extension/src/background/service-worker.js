@@ -68,11 +68,12 @@ function connect() {
     if (msg.type === P.COMMAND) {
       handleCommand(msg.data || {});
     }
-    if (msg.type === P.STORED_RESULT) {
-      // Relay the backed-up set to the Slack tabs so the in-page indicator can mark rows (#58).
+    if (msg.type === P.STORED_RESULT || msg.type === P.THREAD_STATE) {
+      // Relay query replies to the Slack tabs for the in-page indicators (#58 / #65).
+      const cmd = msg.type === P.STORED_RESULT ? "storedResult" : "threadState";
       chrome.tabs.query({ url: ["https://app.slack.com/*", "https://*.slack.com/*"] }, (tabs) => {
         (tabs || []).forEach((t) =>
-          chrome.tabs.sendMessage(t.id, { cmd: "storedResult", data: msg.data }, () => void chrome.runtime.lastError)
+          chrome.tabs.sendMessage(t.id, { cmd, data: msg.data }, () => void chrome.runtime.lastError)
         );
       });
     }
@@ -210,6 +211,10 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
   // Backed-up indicator (#58): a content script asks which visible ts are stored.
   if (payload && payload.cmd === "queryStored") {
     enqueue({ type: P.QUERY_STORED, data: { channel_id: payload.channel_id, ts: payload.ts || [] } });
+  }
+  // Inline-button state (#65): a content script asks a thread's governance flags.
+  if (payload && payload.cmd === "queryThreadState") {
+    enqueue({ type: P.QUERY_THREAD_STATE, data: { channel_id: payload.channel_id, thread_ts: payload.thread_ts } });
   }
   // Popup can request current status / update rules.
   if (payload && payload.cmd === "getStatus") {

@@ -87,6 +87,14 @@ Daemon → extension: the subset of the queried `ts` that are in the DB.
 { "type": "stored_result", "data": { "channel_id": "C123", "stored": ["1717600001.002"] } }
 ```
 
+### `query_thread_state` / `thread_state` (v5, #65)
+Extension → daemon: a thread's governance flags? Daemon replies `thread_state`. Powers the inline
+button's current-state display.
+```json
+{ "type": "query_thread_state", "data": { "channel_id": "C123", "thread_ts": "1717600001.002" } }
+{ "type": "thread_state", "data": { "channel_id": "C123", "thread_ts": "1717600001.002", "muted": false, "excluded": false, "subscribed": true } }
+```
+
 ### `ping`
 Keepalive. Daemon replies `pong`.
 

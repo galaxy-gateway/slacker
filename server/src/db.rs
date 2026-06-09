@@ -894,6 +894,18 @@ pub async fn downloaded_files_oldest_first(db: &Db) -> Result<Vec<crate::models:
     .await?)
 }
 
+/// A thread's governance flags (muted, excluded, subscribed) (#65), or all-false if unregistered.
+pub async fn thread_flags(db: &Db, channel_id: &str, root_ts: &str) -> Result<(bool, bool, bool)> {
+    let row: Option<(bool, bool, bool)> = sqlx::query_as(
+        "SELECT muted, excluded, subscribed FROM threads WHERE channel_id = ?1 AND root_ts = ?2",
+    )
+    .bind(channel_id)
+    .bind(root_ts)
+    .fetch_optional(db)
+    .await?;
+    Ok(row.unwrap_or((false, false, false)))
+}
+
 /// Which of the given message `ts` (in `channel_id`) are in the DB (#58 indicator).
 pub async fn stored_ts(db: &Db, channel_id: &str, ts: &[String]) -> Result<Vec<String>> {
     if ts.is_empty() {

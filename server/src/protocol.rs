@@ -11,7 +11,8 @@ use serde::{Deserialize, Serialize};
 /// v2 (#9): adds the `command` / `command_result` relay frames.
 /// v3 (#57): adds the `data_action` governance frame.
 /// v4 (#58): adds `query_stored` / `stored_result` for the backed-up indicator.
-pub const PROTOCOL_VERSION: u32 = 4;
+/// v5 (#65): adds `query_thread_state` / `thread_state`.
+pub const PROTOCOL_VERSION: u32 = 5;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -31,6 +32,15 @@ pub enum Inbound {
     DataAction(DataActionFrame),
     /// Ask which of these message ts are stored (#58 indicator). Daemon replies `stored_result`.
     QueryStored(QueryStored),
+    /// Ask a thread's governance state (#65). Daemon replies `thread_state`.
+    QueryThreadState(QueryThreadState),
+}
+
+/// Ask the muted/excluded/subscribed flags for a thread (#65).
+#[derive(Debug, Clone, Deserialize)]
+pub struct QueryThreadState {
+    pub channel_id: String,
+    pub thread_ts: String,
 }
 
 /// Which of `ts` (in `channel_id`) are in the DB — for the in-page backed-up indicator.
@@ -174,12 +184,23 @@ pub enum Outbound {
     Command(Command),
     /// Reply to `query_stored`: the subset of the queried ts that are in the DB (#58).
     StoredResult(StoredResult),
+    /// Reply to `query_thread_state`: a thread's governance flags (#65).
+    ThreadState(ThreadStateResult),
 }
 
 #[derive(Debug, Clone, Serialize)]
 pub struct StoredResult {
     pub channel_id: String,
     pub stored: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct ThreadStateResult {
+    pub channel_id: String,
+    pub thread_ts: String,
+    pub muted: bool,
+    pub excluded: bool,
+    pub subscribed: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
