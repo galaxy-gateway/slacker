@@ -123,6 +123,66 @@ async fn thread_state_tracks_new_replies_resolved_and_seen() {
 }
 
 #[tokio::test]
+async fn purge_thread_deletes_rows_and_dry_run_counts() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "b", "r1", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::upsert_reaction(&db, "C1", "2.0", "wave", "c", 1).await.unwrap();
+    db::upsert_file(&db, "C1", "2.0", "f.pdf", "https://x/f", "", "", false)
+        .await
+        .unwrap();
+    db::refresh_thread(&db, "C1", "1.0").await.unwrap();
+    // A message in another thread must survive the purge.
+    db::upsert_message(&db, "C1", "9.0", "z", "other", None, None, "")
+        .await
+        .unwrap();
+
+    // Dry run counts without deleting.
+    let counts = db::purge_counts(&db, "thread", "C1", "1.0").await.unwrap();
+    assert_eq!(counts.messages, 2);
+    assert_eq!(counts.reactions, 1);
+    assert_eq!(counts.threads, 1);
+    assert_eq!(counts.files, 1);
+    assert_eq!(db::thread(&db, "C1", "1.0").await.unwrap().len(), 2); // still there
+
+    // Real purge removes exactly the thread's rows.
+    let deleted = db::purge_rows(&db, "thread", "C1", "1.0").await.unwrap();
+    assert_eq!(deleted, counts);
+    assert_eq!(db::thread(&db, "C1", "1.0").await.unwrap().len(), 0);
+    assert!(db::files_for(&db, "C1", "2.0").await.unwrap().is_empty());
+    // The unrelated message is untouched.
+    let hist = db::channel_history(&db, "C1", &db::Page::with_limit(10)).await.unwrap();
+    assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0].ts, "9.0");
+}
+
+#[tokio::test]
+async fn purge_files_keeps_metadata() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_file(&db, "C1", "1.0", "f.pdf", "https://x/f", "", "", false)
+        .await
+        .unwrap();
+    db::set_file_local_path(&db, "C1", "1.0", "f.pdf", "https://x/f", "/tmp/f.pdf")
+        .await
+        .unwrap();
+    let cleared = db::clear_local_paths_in_scope(&db, "message", "C1", "1.0")
+        .await
+        .unwrap();
+    assert_eq!(cleared, 1);
+    let files = db::files_for(&db, "C1", "1.0").await.unwrap();
+    assert_eq!(files.len(), 1); // metadata kept
+    assert_eq!(files[0].local_path, ""); // blob path cleared
+    assert_eq!(files[0].url, "https://x/f"); // re-downloadable
+}
+
+#[tokio::test]
 async fn soft_exclude_hides_thread_from_default_reads() {
     let (_d, db) = fresh().await;
     db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")

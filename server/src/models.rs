@@ -61,6 +61,15 @@ pub struct FileRow {
     pub local_path: String,
 }
 
+/// Row counts removed (or that would be removed, for a dry run) by a hard purge (#56).
+#[derive(Debug, Clone, Default, Serialize, PartialEq)]
+pub struct PurgeCounts {
+    pub messages: i64,
+    pub reactions: i64,
+    pub threads: i64,
+    pub files: i64,
+}
+
 fn default_enabled() -> i64 {
     1
 }

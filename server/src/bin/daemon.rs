@@ -216,6 +216,80 @@ impl State {
         }))
     }
 
+    /// Hard purge (#56): delete a scope's rows and unlink its downloaded file blobs, or — with
+    /// files_only — just remove the blobs and keep re-downloadable metadata. `dry_run` reports what
+    /// would go without deleting. Local governance: no Slack contact, audited in `data_actions`.
+    async fn forget(&self, args: Value) -> Result<Value> {
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("thread");
+        let channel = args
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("forget requires channel_id"))?;
+        // id (thread root ts / message ts) is required except for channel scope.
+        let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
+        if scope != "channel" && id.is_empty() {
+            return Err(anyhow!("forget requires id (thread root ts or message ts) for this scope"));
+        }
+        let files_only = args.get("files_only").and_then(|v| v.as_bool()).unwrap_or(false);
+        let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+
+        // Sum the on-disk bytes of in-scope downloaded files (for the report + to free them).
+        let files = db::files_in_scope(&self.db, scope, channel, id).await?;
+        let mut bytes_freed: u64 = 0;
+        for f in &files {
+            if !f.local_path.is_empty() {
+                if let Ok(md) = tokio::fs::metadata(&f.local_path).await {
+                    bytes_freed += md.len();
+                }
+            }
+        }
+
+        if dry_run {
+            let counts = db::purge_counts(&self.db, scope, channel, id).await?;
+            return Ok(json!({
+                "dry_run": true, "scope": scope,
+                "would_delete": if files_only { json!({ "files_blobs_only": true }) } else { json!(counts) },
+                "bytes_freed": bytes_freed,
+            }));
+        }
+
+        // Unlink the blobs (both modes free disk).
+        let mut blobs_removed = 0;
+        for f in &files {
+            if !f.local_path.is_empty() && tokio::fs::remove_file(&f.local_path).await.is_ok() {
+                blobs_removed += 1;
+            }
+        }
+
+        if files_only {
+            let kept = db::clear_local_paths_in_scope(&self.db, scope, channel, id).await?;
+            db::record_data_action(
+                &self.db,
+                "purge_files",
+                scope,
+                Some(channel),
+                Some(id),
+                &format!("blobs={blobs_removed} bytes={bytes_freed}"),
+            )
+            .await
+            .ok();
+            Ok(json!({ "purged_files": true, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed, "metadata_kept": kept }))
+        } else {
+            let deleted = db::purge_rows(&self.db, scope, channel, id).await?;
+            db::record_data_action(
+                &self.db,
+                "forget",
+                scope,
+                Some(channel),
+                Some(id),
+                &format!("msgs={} files={} bytes={}", deleted.messages, deleted.files, bytes_freed),
+            )
+            .await
+            .ok();
+            Ok(json!({ "forgotten": true, "deleted": deleted, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed }))
+        }
+    }
+
     /// Soft-exclude / re-include a thread (#54). Local governance — never touches Slack, so it does
     /// not go through the write-gate; it is audited in `data_actions`. The daemon stays sole writer.
     async fn set_visibility(&self, args: Value) -> Result<Value> {
@@ -422,6 +496,8 @@ async fn main() -> Result<()> {
                     "mark_thread_seen" => st.mark_thread_seen(args).await,
                     // Soft exclude / include (#54) — local governance, pure DB write.
                     "set_visibility" => st.set_visibility(args).await,
+                    // Hard purge (#56) — delete rows + unlink blobs, or files-only. Local.
+                    "forget" => st.forget(args).await,
                     // File download (#35): relay fetch to the extension, then write bytes to disk.
                     "download_file" => st.download_file(args).await,
                     // Channel-wide thread sweep (#32): fire-and-forget, results stream via ingest.

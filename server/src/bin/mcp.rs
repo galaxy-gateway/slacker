@@ -385,6 +385,47 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
         },
         {
+            "name": "forget_thread",
+            "description": "Hard-delete a thread's messages, replies, reactions, and files from the local store, and unlink any downloaded file blobs (#56). IRREVERSIBLE. Pass dry_run true to preview row counts + bytes freed without deleting. Local only — does not touch Slack.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "thread_ts": { "type": "string", "description": "thread root ts" },
+                    "dry_run": { "type": "boolean", "default": false }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
+        },
+        {
+            "name": "forget_channel",
+            "description": "Hard-delete ALL stored messages, reactions, threads, and files for a channel, and unlink downloaded blobs (#56). IRREVERSIBLE. Pass dry_run true to preview. Local only — does not touch Slack.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "dry_run": { "type": "boolean", "default": false }
+                },
+                "required": ["channel"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
+        },
+        {
+            "name": "purge_files",
+            "description": "Delete downloaded file BLOBS to reclaim disk but KEEP file metadata + Slack URL so they can be re-downloaded (#56). Scope is a thread (pass thread_ts) or a whole channel. dry_run previews bytes freed. Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "thread_ts": { "type": "string", "description": "optional; limit to one thread, else the whole channel" },
+                    "dry_run": { "type": "boolean", "default": false }
+                },
+                "required": ["channel"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
+        },
+        {
             "name": "navigate",
             "description": "Navigate the live Slack tab to a channel (by id or name) and scroll to the newest messages so they get scraped (#9). Drives Slack's client-side routing — no reload. Use before get_channel_history/scrape_channel_threads when the channel is not already open. Note: this changes what the Slack tab is showing.",
             "inputSchema": {
@@ -683,6 +724,42 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             control::call(
                 "scrape_thread",
                 json!({ "channel_id": id, "thread_ts": thread_ts }),
+            )
+            .await
+        }
+
+        // Hard purge (#56). Local governance — relay forget to the daemon (sole writer + disk).
+        "forget_thread" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "forget",
+                json!({ "scope": "thread", "channel_id": id, "id": thread_ts, "dry_run": b("dry_run") }),
+            )
+            .await
+        }
+
+        "forget_channel" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "forget",
+                json!({ "scope": "channel", "channel_id": id, "dry_run": b("dry_run") }),
+            )
+            .await
+        }
+
+        "purge_files" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            let (scope, thread) = match s("thread_ts") {
+                Some(t) => ("thread", t),
+                None => ("channel", String::new()),
+            };
+            control::call(
+                "forget",
+                json!({ "scope": scope, "channel_id": id, "id": thread, "files_only": true, "dry_run": b("dry_run") }),
             )
             .await
         }

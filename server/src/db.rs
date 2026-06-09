@@ -638,6 +638,126 @@ pub async fn record_data_action(
     Ok(())
 }
 
+// --- Hard purge (#56) ---
+// Per-scope WHERE clauses over (?1 = channel_id, ?2 = id). `id` is unused for channel scope.
+// Returned as (messages, reactions, threads?, files); threads is None for message scope.
+fn scope_sql(
+    scope: &str,
+) -> Result<(&'static str, &'static str, Option<&'static str>, &'static str)> {
+    Ok(match scope {
+        "channel" => (
+            "channel_id = ?1",
+            "channel_id = ?1",
+            Some("channel_id = ?1"),
+            "channel_id = ?1",
+        ),
+        "thread" => (
+            "channel_id = ?1 AND (ts = ?2 OR thread_ts = ?2)",
+            "channel_id = ?1 AND ts IN (SELECT ts FROM messages WHERE channel_id = ?1 AND (ts = ?2 OR thread_ts = ?2))",
+            Some("channel_id = ?1 AND root_ts = ?2"),
+            "channel_id = ?1 AND ts IN (SELECT ts FROM messages WHERE channel_id = ?1 AND (ts = ?2 OR thread_ts = ?2))",
+        ),
+        "message" => (
+            "channel_id = ?1 AND ts = ?2",
+            "channel_id = ?1 AND ts = ?2",
+            None,
+            "channel_id = ?1 AND ts = ?2",
+        ),
+        _ => return Err(anyhow::anyhow!("scope must be channel | thread | message")),
+    })
+}
+
+async fn count_scoped(db: &Db, sql: &str, scope: &str, channel: &str, id: &str) -> Result<i64> {
+    let q = sqlx::query_scalar::<_, i64>(sql).bind(channel);
+    let q = if scope == "channel" { q } else { q.bind(id) };
+    Ok(q.fetch_one(db).await?)
+}
+
+async fn exec_scoped(db: &Db, sql: &str, scope: &str, channel: &str, id: &str) -> Result<i64> {
+    let q = sqlx::query(sql).bind(channel);
+    let q = if scope == "channel" { q } else { q.bind(id) };
+    Ok(q.execute(db).await?.rows_affected() as i64)
+}
+
+/// Files whose blobs a purge of this scope would touch (#56) — for unlinking + byte counting.
+pub async fn files_in_scope(
+    db: &Db,
+    scope: &str,
+    channel: &str,
+    id: &str,
+) -> Result<Vec<crate::models::FileRow>> {
+    let (_, _, _, f) = scope_sql(scope)?;
+    let sql = format!(
+        "SELECT channel_id, ts, name, url, mimetype, thumb_url, is_snippet, ingested_at, local_path
+         FROM files WHERE {f}"
+    );
+    let q = sqlx::query_as::<_, crate::models::FileRow>(&sql).bind(channel);
+    let q = if scope == "channel" { q } else { q.bind(id) };
+    Ok(q.fetch_all(db).await?)
+}
+
+/// What a purge of this scope would remove (#56), counted without deleting.
+pub async fn purge_counts(
+    db: &Db,
+    scope: &str,
+    channel: &str,
+    id: &str,
+) -> Result<crate::models::PurgeCounts> {
+    let (m, r, t, f) = scope_sql(scope)?;
+    Ok(crate::models::PurgeCounts {
+        messages: count_scoped(db, &format!("SELECT COUNT(*) FROM messages WHERE {m}"), scope, channel, id).await?,
+        reactions: count_scoped(db, &format!("SELECT COUNT(*) FROM reactions WHERE {r}"), scope, channel, id).await?,
+        threads: match t {
+            Some(tw) => count_scoped(db, &format!("SELECT COUNT(*) FROM threads WHERE {tw}"), scope, channel, id).await?,
+            None => 0,
+        },
+        files: count_scoped(db, &format!("SELECT COUNT(*) FROM files WHERE {f}"), scope, channel, id).await?,
+    })
+}
+
+/// Hard-delete a scope's rows (#56). Deletes reactions/files/threads before messages so the
+/// subqueries that reference `messages` still resolve. Returns the rows removed.
+pub async fn purge_rows(
+    db: &Db,
+    scope: &str,
+    channel: &str,
+    id: &str,
+) -> Result<crate::models::PurgeCounts> {
+    let (m, r, t, f) = scope_sql(scope)?;
+    let reactions = exec_scoped(db, &format!("DELETE FROM reactions WHERE {r}"), scope, channel, id).await?;
+    let files = exec_scoped(db, &format!("DELETE FROM files WHERE {f}"), scope, channel, id).await?;
+    let threads = match t {
+        Some(tw) => exec_scoped(db, &format!("DELETE FROM threads WHERE {tw}"), scope, channel, id).await?,
+        None => 0,
+    };
+    let messages = exec_scoped(db, &format!("DELETE FROM messages WHERE {m}"), scope, channel, id).await?;
+    Ok(crate::models::PurgeCounts {
+        messages,
+        reactions,
+        threads,
+        files,
+    })
+}
+
+/// Null the local_path of downloaded files in a scope (#56, purge_files) — frees disk while keeping
+/// metadata + Slack URL so they can be re-downloaded. Returns rows updated.
+pub async fn clear_local_paths_in_scope(
+    db: &Db,
+    scope: &str,
+    channel: &str,
+    id: &str,
+) -> Result<i64> {
+    let (_, _, _, f) = scope_sql(scope)?;
+    exec_scoped(
+        db,
+        &format!("UPDATE files SET local_path = '' WHERE local_path <> '' AND {f}"),
+        scope,
+        channel,
+        id,
+    )
+    .await
+}
+
 /// Registry-backed thread list (#30), most-recently-active first. Optionally restrict to a channel.
 pub async fn thread_registry(
     db: &Db,
