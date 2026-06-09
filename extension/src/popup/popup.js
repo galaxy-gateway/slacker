@@ -9,36 +9,137 @@ const patternEl = document.getElementById("rule-pattern");
 
 let rules = [];
 
-const warnSelectors = document.getElementById("warn-selectors");
-const warnProtocol = document.getElementById("warn-protocol");
-const warnUiHealth = document.getElementById("warn-uihealth");
-const warnUiHealthList = document.getElementById("warn-uihealth-list");
-const warnUiHealthDismiss = document.getElementById("warn-uihealth-dismiss");
+const issuesEl = document.getElementById("issues");
+const issuesDismissAll = document.getElementById("issues-dismiss-all");
 
-// UI-health (selector-miss) warnings live here in the Status tab rather than the in-page status
-// line. A miss is shown only while its count exceeds the count recorded when it was last dismissed,
-// so Ignore hides current warnings but they resurface if the selector misses again (per-session).
+// Unified issues list (#72): selector breakage, protocol mismatch, and per-component UI-health
+// misses render as one structured list in the Status tab. A UI-health miss shows only while its
+// count exceeds the count recorded when last dismissed, so dismissing hides it until it recurs.
 function visibleUiHealth(ui, ignored) {
   return Object.keys(ui || {}).filter((k) => (ui[k].count || 0) > ((ignored || {})[k] || 0));
 }
-function renderUiHealth(ui, ignored) {
-  const keys = visibleUiHealth(ui, ignored);
-  warnUiHealth.hidden = keys.length === 0;
-  warnUiHealthList.innerHTML = "";
-  keys.forEach((k) => {
-    const div = document.createElement("div");
-    div.textContent = `⚠ UI selector missing: ${k} (${ui[k].selector || "?"})`;
-    warnUiHealthList.appendChild(div);
-  });
+function relTime(ms) {
+  if (!ms) return "";
+  const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+  if (s < 60) return s + "s";
+  if (s < 3600) return Math.round(s / 60) + "m";
+  return Math.round(s / 3600) + "h";
 }
-warnUiHealthDismiss.addEventListener("click", () => {
+function dismissUiHealth(component) {
   chrome.storage.local.get(["slackerUiHealth", "slackerUiHealthIgnored"], (r) => {
     const ui = r.slackerUiHealth || {};
     const ignored = r.slackerUiHealthIgnored || {};
-    Object.keys(ui).forEach((k) => (ignored[k] = ui[k].count || 0));
+    const keys = component ? [component] : Object.keys(ui);
+    keys.forEach((k) => (ignored[k] = (ui[k] || {}).count || 0));
     chrome.storage.local.set({ slackerUiHealthIgnored: ignored }, refreshStatus);
   });
-});
+}
+function makeIssue({ cls, type, name, detail, meta, copyText, onDismiss }) {
+  const el = document.createElement("div");
+  el.className = "issue " + cls;
+  const head = document.createElement("div");
+  head.className = "issue-head";
+  head.innerHTML =
+    `<span class="issue-type">${type}</span><span class="issue-name"></span>` +
+    `<span class="issue-meta">${meta || ""}</span>`;
+  head.querySelector(".issue-name").textContent = name;
+  el.appendChild(head);
+  if (detail) {
+    const d = document.createElement("div");
+    d.className = "issue-sel";
+    d.textContent = detail;
+    el.appendChild(d);
+  }
+  const actions = document.createElement("div");
+  actions.className = "issue-actions";
+  if (copyText) {
+    const c = document.createElement("button");
+    c.type = "button";
+    c.textContent = "copy";
+    c.addEventListener("click", () => navigator.clipboard.writeText(copyText).catch(() => {}));
+    actions.appendChild(c);
+  }
+  if (onDismiss) {
+    const x = document.createElement("button");
+    x.type = "button";
+    x.textContent = "✕";
+    x.title = "Ignore for session";
+    x.addEventListener("click", onDismiss);
+    actions.appendChild(x);
+  }
+  if (actions.childElementCount) el.appendChild(actions);
+  return el;
+}
+function renderIssues(r) {
+  issuesEl.innerHTML = "";
+  let uiCount = 0;
+  if (r.slackerSelectorBroken) {
+    issuesEl.appendChild(
+      makeIssue({
+        cls: "selector",
+        type: "SELECTOR",
+        name: "scraping may be broken",
+        detail: "A Slack UI update likely broke scraping — see docs/troubleshooting.md (edit content/selectors.js).",
+      })
+    );
+  }
+  const pm = r.slackerProtocolMismatch;
+  if (pm) {
+    issuesEl.appendChild(
+      makeIssue({
+        cls: "protocol",
+        type: "PROTOCOL",
+        name: `ext v${pm.extension} ≠ daemon v${pm.daemon}`,
+        detail: "Restart or update the stale side.",
+      })
+    );
+  }
+  const ui = r.slackerUiHealth || {};
+  visibleUiHealth(ui, r.slackerUiHealthIgnored).forEach((k) => {
+    uiCount++;
+    const m = ui[k];
+    issuesEl.appendChild(
+      makeIssue({
+        cls: "selector",
+        type: "SELECTOR",
+        name: k,
+        detail: m.selector || "",
+        meta: `×${m.count || 1} · ${relTime(m.at)}`,
+        copyText: `${k}: ${m.selector || "?"} (×${m.count || 1})`,
+        onDismiss: () => dismissUiHealth(k),
+      })
+    );
+  });
+  issuesDismissAll.hidden = uiCount < 2;
+}
+issuesDismissAll.addEventListener("click", () => dismissUiHealth(null));
+
+// Rail badges (#74): glanceable per-tab state. Visual only — driven by the 1s status poll.
+const railWrite = document.getElementById("rail-write");
+const railRotator = document.getElementById("rail-rotator");
+const railAlerts = document.getElementById("rail-alerts");
+const railCapture = document.getElementById("rail-capture");
+function setBadge(el, cls, text) {
+  if (!cls) {
+    el.hidden = true;
+    return;
+  }
+  el.hidden = false;
+  el.className = "badge " + cls;
+  el.textContent = text || "";
+}
+function updateRailBadges() {
+  chrome.storage.local.get(["slackerWriteConfig", "slackerRotatorEnabled", "slackerBackfill"], (r) => {
+    const w = r.slackerWriteConfig || {};
+    // Write: red dot = live (no dry-run), amber dot = enabled + dry-run, hidden = read-only.
+    if (!w.enabled) setBadge(railWrite, null);
+    else if (w.dry_run === false) setBadge(railWrite, "dot danger");
+    else setBadge(railWrite, "dot warn");
+    setBadge(railRotator, r.slackerRotatorEnabled ? "on" : null, "▶");
+    setBadge(railCapture, r.slackerBackfill && r.slackerBackfill.running ? "on" : null, "▶");
+    setBadge(railAlerts, rules.length ? "count" : null, String(rules.length));
+  });
+}
 
 // Vertical-tab navigation (#68): show one mode's section at a time; remember the last tab.
 function activateTab(tab) {
@@ -61,15 +162,8 @@ function refreshStatus() {
   chrome.storage.local.get(
     ["slackerSelectorBroken", "slackerProtocolMismatch", "slackerUiHealth", "slackerUiHealthIgnored"],
     (r) => {
-      warnSelectors.hidden = !r.slackerSelectorBroken;
-      const pm = r.slackerProtocolMismatch;
-      if (pm) {
-        warnProtocol.hidden = false;
-        warnProtocol.textContent = `⚠ Protocol mismatch: extension v${pm.extension}, daemon v${pm.daemon}. Update the stale side.`;
-      } else {
-        warnProtocol.hidden = true;
-      }
-      renderUiHealth(r.slackerUiHealth, r.slackerUiHealthIgnored);
+      renderIssues(r);
+      updateRailBadges(r);
     }
   );
 }
@@ -90,6 +184,7 @@ function renderRules() {
     li.appendChild(del);
     listEl.appendChild(li);
   });
+  updateRailBadges();
 }
 
 function saveRules() {
@@ -176,6 +271,37 @@ const wBroadcast = document.getElementById("w-broadcast");
 const wSkipConfirm = document.getElementById("w-skipconfirm");
 const wAllow = document.getElementById("w-allow");
 const wRate = document.getElementById("w-rate");
+const wPolicy = document.getElementById("w-policy");
+const wPolicyState = document.getElementById("w-policy-state");
+const wPolicyDetail = document.getElementById("w-policy-detail");
+
+// Effective-policy strip (#71): states what happens if an agent calls send_message right now.
+function renderWritePolicy() {
+  const c = readWriteConfig();
+  let mode, label;
+  if (!c.enabled) {
+    mode = "off";
+    label = "Read-only";
+  } else if (c.dry_run) {
+    mode = "dryrun";
+    label = "Enabled · dry-run (won't send)";
+  } else {
+    mode = "live";
+    label = c.skip_confirm ? "LIVE writes · no confirm" : "LIVE writes";
+  }
+  wPolicy.className = "policy " + mode;
+  wPolicyState.textContent = label;
+  if (!c.enabled) {
+    wPolicyDetail.textContent = "Agents cannot send. Enable writes to allow.";
+    return;
+  }
+  wPolicyDetail.textContent = [
+    "allowed: " + (c.allowlist.length ? c.allowlist.join(", ") : "all channels"),
+    "limit " + (c.rate_per_min || 0) + "/min",
+    c.block_broadcast ? "@broadcast blocked" : "@broadcast ALLOWED",
+    c.dry_run ? "dry-run" : c.skip_confirm ? "no confirm" : "confirm required",
+  ].join(" · ");
+}
 
 function readWriteConfig() {
   return {
@@ -197,6 +323,8 @@ function pushWriteConfig() {
   // land nowhere, but the checkbox state must still survive a popup reopen.
   chrome.storage.local.set({ slackerWriteConfig: config });
   chrome.runtime.sendMessage({ cmd: "setWriteConfig", config });
+  renderWritePolicy();
+  updateRailBadges();
 }
 
 [wEnabled, wDryrun, wBroadcast, wSkipConfirm, wAllow, wRate].forEach((el) =>
@@ -212,7 +340,9 @@ chrome.storage.local.get(["slackerWriteConfig"], (r) => {
   wSkipConfirm.checked = !!c.skip_confirm;
   wAllow.value = (c.allowlist || []).join(", ");
   wRate.value = c.rate_per_min ?? 10;
+  renderWritePolicy();
 });
+renderWritePolicy();
 
 // --- Channel rotator (#47) ---
 const rEnabled = document.getElementById("r-enabled");

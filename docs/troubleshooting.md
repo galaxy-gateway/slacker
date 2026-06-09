@@ -34,13 +34,16 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
 
 ## UI selector warnings (the ⚠ badge / status bar)
 
-- Selector-miss warnings (UI-health, #64) now show in the **popup → Status tab**, not inline in the
-  in-page status line. The bottom bar shows a small **⚠ badge** (and an amber dot) when there are
-  active warnings; click it to open the Status tab with the details and an **Ignore for session**
-  button.
-- **Ignore for session** records the current miss count per component (`slackerUiHealthIgnored`); the
-  warning stays hidden until that selector misses *again* (count increases), so a genuinely new
-  break still surfaces.
+- Selector-miss warnings (UI-health, #64) show in the **popup → Status tab** as a unified **Issues**
+  list (selector breakage, protocol mismatch, and per-component selector misses), not inline in the
+  in-page status line. Each selector row shows the component, the selector, a hit count, and a
+  relative timestamp, with **copy** (copies `component: selector (×N)` for a bug report) and **✕**
+  (ignore this one) buttons; an **Ignore all for session** button appears when 2+ are active. The
+  bottom bar shows a small **⚠ badge** (and an amber dot) when there are active warnings; click it to
+  open the Status tab.
+- **Ignore** records the current miss count per component (`slackerUiHealthIgnored`); the warning
+  stays hidden until that selector misses *again* (count increases), so a genuinely new break still
+  surfaces.
 - Health state is rehydrated from `chrome.storage` on page load, so a miss recorded in a prior
   session is cleared once the selector recovers (a later `ok()` can find and delete it). If a warning
   seems stuck, reload the Slack tab and trigger the relevant action once to let it clear.

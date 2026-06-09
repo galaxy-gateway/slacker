@@ -5,13 +5,18 @@ header { display: flex; align-items: center; justify-content: space-between; mar
 h1 { font-size: 16px; margin: 0; color: #fff; }
 h2 { font-size: 12px; text-transform: uppercase; color: #9b9b9b; margin: 0 0 6px; }
 h2 ~ h2 { margin-top: 16px; }
+/* Status color semantics (#78): green = nominal, amber = degraded, red = down/dangerous,
+   muted = idle. These four are the only status colors used across the popup. */
 .status { font-size: 11px; padding: 2px 8px; border-radius: 10px; color: #fff; }
-.status.connected { background: #2eb67d; }
+.status.connected { background: #2bac76; }
 .status.disconnected { background: #e01e5a; }
 .muted { color: #9b9b9b; font-size: 11px; }
-.warn { margin-top: 6px; padding: 6px 8px; background: #3a1f27; border: 1px solid #e01e5a; border-radius: 4px; font-size: 11px; color: #f3b6c4; }
+.warn { margin-top: 8px; padding: 8px; background: #3a1f27; border: 1px solid #e01e5a; border-radius: 4px; font-size: 11px; color: #f3b6c4; }
 .warn code { background: #50232f; padding: 0 3px; border-radius: 3px; }
-.warn-dismiss { margin-top: 6px; font-size: 11px; padding: 3px 8px; background: #50232f; color: #f3b6c4; border: 1px solid #e01e5a; border-radius: 4px; cursor: pointer; }
+/* Amber (degraded/watch) variant so amber != red in the UI (#78). */
+.warn.warn-amber { background: #2e2208; border-color: #ecb22e; color: #f5d36a; }
+.warn.warn-amber code { background: #463413; }
+.warn-dismiss { margin-top: 6px; font-size: 11px; padding: 4px 8px; background: #50232f; color: #f3b6c4; border: 1px solid #e01e5a; border-radius: 4px; cursor: pointer; }
 .warn-dismiss:hover { background: #6a2f3f; }
 .danger { color: #ff6b8a; }
 
@@ -39,3 +44,45 @@ li .kind { color: #9b9b9b; margin-right: 6px; }
 li .dm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 li button { background: none; color: #ff6b8a; border: 1px solid #3a3a3a; cursor: pointer; padding: 2px 6px; }
 li button.danger { color: #ff6b8a; border-color: #5a2030; }
+
+/* Rail badges (#74): glanceable per-tab state without opening the tab. */
+.rail button { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.rail .badge { font-size: 9px; line-height: 1; flex: none; }
+.rail .badge.dot { width: 7px; height: 7px; border-radius: 50%; }
+.rail .badge.on { color: #2bac76; }
+.rail .badge.dot.on { background: #2bac76; }
+.rail .badge.warn { color: #ecb22e; }
+.rail .badge.dot.warn { background: #ecb22e; }
+.rail .badge.danger { color: #e01e5a; }
+.rail .badge.dot.danger { background: #e01e5a; }
+.rail .badge.count { color: #9b9b9b; }
+.rail button.active .badge.count { color: #cfe3f5; }
+
+/* Write effective-policy strip + danger zone (#71). */
+.policy { margin: 0 0 12px; padding: 8px; border-radius: 4px; border: 1px solid #3a3a3a; background: #232323; font-size: 11px; }
+.policy .policy-head { font-weight: 600; font-size: 12px; display: flex; align-items: center; gap: 6px; }
+.policy .policy-detail { color: #b9b9b9; margin-top: 4px; }
+.policy.live { background: #3a1f27; border-color: #e01e5a; }
+.policy.live .policy-head { color: #ff8aa3; }
+.policy.dryrun { background: #2e2208; border-color: #ecb22e; }
+.policy.dryrun .policy-head { color: #f5d36a; }
+.policy.off .policy-head { color: #9b9b9b; }
+.policy .pdot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.policy.live .pdot { background: #e01e5a; }
+.policy.dryrun .pdot { background: #ecb22e; }
+.policy.off .pdot { background: #9b9b9b; }
+.zone-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #9b9b9b; margin: 12px 0 4px; border-top: 1px solid #2c2c2c; padding-top: 8px; }
+.zone-label.danger-zone { color: #ff8aa3; border-top-color: #5a2030; }
+
+/* Unified issues list (#72). */
+.issue { padding: 8px; border-radius: 4px; border: 1px solid #5a2030; background: #2a1a1f; margin-top: 8px; font-size: 11px; }
+.issue.selector { border-color: #ecb22e; background: #2e2208; }
+.issue-head { display: flex; align-items: center; gap: 8px; }
+.issue-type { font-size: 9px; font-weight: 700; letter-spacing: .05em; padding: 1px 5px; border-radius: 3px; background: #463413; color: #f5d36a; }
+.issue.protocol .issue-type { background: #50232f; color: #f3b6c4; }
+.issue-name { font-weight: 600; }
+.issue-meta { margin-left: auto; color: #9b9b9b; font-size: 10px; white-space: nowrap; }
+.issue-sel { color: #b9b9b9; margin-top: 3px; word-break: break-all; }
+.issue-actions { display: flex; gap: 4px; margin-top: 6px; }
+.issue-actions button { font-size: 10px; padding: 2px 8px; background: #2a2a2a; color: #d6d6d6; border: 1px solid #3a3a3a; }
+.issue-actions button:hover { background: #383838; }

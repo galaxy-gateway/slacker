@@ -12,27 +12,20 @@
 
     <div class="app">
       <nav class="rail">
-        <button data-tab="status" class="active">Status</button>
-        <button data-tab="capture">Capture</button>
-        <button data-tab="rotator">Rotator</button>
-        <button data-tab="write">Write</button>
-        <button data-tab="alerts">Alerts</button>
-        <button data-tab="data">Data</button>
+        <button data-tab="status" class="active"><span>Status</span></button>
+        <button data-tab="capture"><span>Capture</span><span class="badge" id="rail-capture" hidden></span></button>
+        <button data-tab="rotator"><span>Rotator</span><span class="badge" id="rail-rotator" hidden></span></button>
+        <button data-tab="write"><span>Write</span><span class="badge" id="rail-write" hidden></span></button>
+        <button data-tab="alerts"><span>Alerts</span><span class="badge count" id="rail-alerts" hidden></span></button>
+        <button data-tab="data"><span>Data</span></button>
       </nav>
 
       <div class="content">
         <section data-tab="status">
           <h2>Status</h2>
           <div class="muted" id="queued">queued: 0</div>
-          <div id="warn-selectors" class="warn" hidden>
-            ⚠ Scraping may be broken by a Slack update — see docs/troubleshooting.md
-            (edit <code>content/selectors.js</code>).
-          </div>
-          <div id="warn-protocol" class="warn" hidden></div>
-          <div id="warn-uihealth" class="warn" hidden>
-            <div id="warn-uihealth-list"></div>
-            <button id="warn-uihealth-dismiss" class="warn-dismiss" type="button">Ignore for session</button>
-          </div>
+          <div id="issues"></div>
+          <button id="issues-dismiss-all" class="warn-dismiss" type="button" hidden>Ignore all for session</button>
         </section>
 
         <section data-tab="capture" hidden>
@@ -74,10 +67,18 @@
 
         <section data-tab="write" hidden>
           <h2>Write policy <span class="danger">⚠</span></h2>
+          <div id="w-policy" class="policy off">
+            <div class="policy-head"><span class="pdot"></span><span id="w-policy-state">Read-only</span></div>
+            <div class="policy-detail" id="w-policy-detail"></div>
+          </div>
+
+          <div class="zone-label">Base</div>
           <label class="ck"><input type="checkbox" id="w-enabled" /> Enable writes (off = read-only)</label>
           <label class="ck"><input type="checkbox" id="w-dryrun" checked /> Dry-run (compute, don't send)</label>
           <label class="ck"><input type="checkbox" id="w-broadcast" checked /> Block @channel/@here/@everyone</label>
-          <label class="ck"><input type="checkbox" id="w-skipconfirm" /> Skip in-page confirm (send without asking)</label>
+
+          <div class="zone-label danger-zone">Danger zone</div>
+          <label class="ck"><input type="checkbox" id="w-skipconfirm" /> Skip in-page confirm (send LIVE without asking)</label>
           <label class="fld">Allowlist (channels, comma — empty = all)
             <input type="text" id="w-allow" placeholder="general, C012ABC" />
           </label>
