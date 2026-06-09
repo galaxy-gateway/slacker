@@ -190,11 +190,16 @@ function parseWatchlist(text) {
 }
 
 function pushRotatorConfig() {
-  chrome.storage.local.set({
-    slackerRotatorEnabled: rEnabled.checked,
-    slackerWatchlist: parseWatchlist(rWatchlist.value),
-    slackerRotatorDwellMs: (parseInt(rDwell.value, 10) || 8) * 1000,
-  });
+  chrome.storage.local.set(
+    {
+      slackerRotatorEnabled: rEnabled.checked,
+      slackerWatchlist: parseWatchlist(rWatchlist.value),
+      slackerRotatorDwellMs: (parseInt(rDwell.value, 10) || 8) * 1000,
+    },
+    // Nudge the service worker to reconcile now so enable/disable/config changes take effect
+    // immediately instead of on the next ~25s keepalive tick.
+    () => chrome.runtime.sendMessage({ cmd: "rotatorChanged" }, () => void chrome.runtime.lastError)
+  );
 }
 
 [rEnabled, rWatchlist, rDwell].forEach((el) => el.addEventListener("change", pushRotatorConfig));

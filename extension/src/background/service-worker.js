@@ -181,6 +181,9 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     chrome.storage.local.set({ slackerWriteConfig: payload.config });
     enqueue({ type: P.SET_WRITE_CONFIG, data: payload.config });
   }
+  if (payload && payload.cmd === "rotatorChanged") {
+    rotateTick(); // reconcile immediately on popup config change (don't wait for keepalive)
+  }
   if (payload && payload.cmd === "selectorHealth") {
     const broken = payload.state === "broken";
     chrome.storage.local.set({ slackerSelectorBroken: broken });
@@ -229,18 +232,32 @@ async function pickScraperTab() {
   return { tab: candidates[0], count: candidates.length };
 }
 
+// Tell a tab to stop its rotation loop (no-op if it has no rotator / loop). Swallow lastError for
+// tabs without the content script.
+function stopRotation(tabId) {
+  chrome.tabs.sendMessage(tabId, { cmd: "stopRotation" }, () => void chrome.runtime.lastError);
+}
+
+// Reconcile the rotation loop with current config. The loop itself lives in the content script
+// (rotator.js) and advances stops back-to-back; the service worker's job each keepalive tick is
+// only to (a) pick the driver tab and push fresh config to it, and (b) stop the loop on every other
+// Slack tab so exactly one drives. This decouples rotation cadence from the 25s keepalive — the old
+// design ran a single stop per tick, leaving a long connected-idle gap between channels.
 async function rotateTick() {
   const cfg = await getLocal([
     "slackerRotatorEnabled",
     "slackerWatchlist",
-    "slackerRotatorCursor",
     "slackerRotatorDwellMs",
   ]);
-  if (!cfg.slackerRotatorEnabled) return;
+  const tabs = await querySlackTabs();
   const list = cfg.slackerWatchlist || [];
-  if (!list.length) return;
+  if (!cfg.slackerRotatorEnabled || !list.length) {
+    tabs.forEach((t) => stopRotation(t.id)); // disabled or empty — halt any running loop
+    return;
+  }
   const { tab, reason } = await pickScraperTab();
   if (!tab) {
+    tabs.forEach((t) => stopRotation(t.id)); // nothing safe to drive — don't leave a loop orphaned
     // Surface why nothing is rotating instead of silently skipping.
     const name =
       reason === "no-slack-tab"
@@ -251,26 +268,25 @@ async function rotateTick() {
     await setLocal({ slackerRotatorLast: { phase: "no-background-tab", name } });
     return;
   }
-  const n = list.length;
-  const cursor = ((((cfg.slackerRotatorCursor ?? -1) + 1) % n) + n) % n;
-  await setLocal({ slackerRotatorCursor: cursor });
-  const stop = list[cursor];
-  chrome.tabs.sendMessage(
-    tab.id,
-    { cmd: "rotateTo", stop, dwellMs: cfg.slackerRotatorDwellMs || 8000 },
-    () => {
+  const config = { watchlist: list, dwellMs: cfg.slackerRotatorDwellMs || 8000 };
+  tabs.forEach((t) => {
+    if (t.id !== tab.id) {
+      stopRotation(t.id); // only the driver loops
+      return;
+    }
+    chrome.tabs.sendMessage(t.id, { cmd: "startRotation", config }, () => {
       // If the content script is not in this tab (not reloaded after an extension update, common
-      // in Edge), the message is dropped — surface it instead of leaving the status on "cycling…".
+      // in Edge), the message is dropped — surface it instead of leaving the status on cycling.
       if (chrome.runtime.lastError) {
         setLocal({
           slackerRotatorLast: {
             phase: "tab-unreachable",
-            name: (stop.name || stop.channel_id) + " — reload the rotation Slack tab",
+            name: "reload the rotation Slack tab",
           },
         });
       }
-    }
-  );
+    });
+  });
 }
 
 // Keepalive: fire every 25s to wake the worker and ensure the socket is up.

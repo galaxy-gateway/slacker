@@ -66,6 +66,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0005_thread_seen.sql"),
         include_str!("../migrations/0006_files.sql"),
         include_str!("../migrations/0007_file_local.sql"),
+        include_str!("../migrations/0008_governance.sql"),
     ] {
         // Strip `--` line comments before splitting on ';' — otherwise a semicolon inside a comment
         // (e.g. "additive column; the loader …") splits a statement mid-way. None of our migrations
@@ -593,6 +594,50 @@ pub async fn set_thread_subscribed(
     Ok(())
 }
 
+/// Soft-exclude or re-include a thread (#54). Hides it from default MCP reads without deleting it.
+/// Upserts a registry row if the thread is not present. The bound flag is reused for the update.
+pub async fn set_thread_excluded(
+    db: &Db,
+    channel_id: &str,
+    root_ts: &str,
+    excluded: bool,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO threads (channel_id, root_ts, excluded)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(channel_id, root_ts) DO UPDATE SET excluded = ?3",
+    )
+    .bind(channel_id)
+    .bind(root_ts)
+    .bind(excluded)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Audit a local data-governance action (#53): exclude / mute / purge. Never touches Slack.
+pub async fn record_data_action(
+    db: &Db,
+    action: &str,
+    scope: &str,
+    channel_id: Option<&str>,
+    target: Option<&str>,
+    detail: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO data_actions (action, scope, channel_id, target, detail)
+         VALUES (?1, ?2, ?3, ?4, ?5)",
+    )
+    .bind(action)
+    .bind(scope)
+    .bind(channel_id)
+    .bind(target)
+    .bind(detail)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 /// Registry-backed thread list (#30), most-recently-active first. Optionally restrict to a channel.
 pub async fn thread_registry(
     db: &Db,
@@ -636,7 +681,14 @@ pub async fn thread_states(
     db: &Db,
     channel_id: &str,
     limit: i64,
+    include_excluded: bool,
 ) -> Result<Vec<crate::models::ThreadState>> {
+    // Soft-excluded threads (#54) are hidden by default.
+    let excluded_filter = if include_excluded {
+        ""
+    } else {
+        "AND t.excluded = 0"
+    };
     let sql = format!(
         "SELECT t.root_ts, t.reply_count, t.last_ts, t.participants, t.root_text, t.subscribed,
                 EXISTS(SELECT 1 FROM reactions x
@@ -645,9 +697,9 @@ pub async fn thread_states(
                 (SELECT COUNT(*) FROM messages m
                   WHERE m.channel_id = t.channel_id AND m.thread_ts = t.root_ts
                     AND m.ts > t.last_seen_ts) AS new_reply_count,
-                t.last_seen_ts
+                t.last_seen_ts, t.excluded
          FROM threads t
-         WHERE t.channel_id = ?1
+         WHERE t.channel_id = ?1 {excluded_filter}
          ORDER BY t.last_ts DESC LIMIT ?2"
     );
     Ok(sqlx::query_as::<_, crate::models::ThreadState>(&sql)
@@ -671,7 +723,7 @@ pub async fn thread_state(
                 (SELECT COUNT(*) FROM messages m
                   WHERE m.channel_id = t.channel_id AND m.thread_ts = t.root_ts
                     AND m.ts > t.last_seen_ts) AS new_reply_count,
-                t.last_seen_ts
+                t.last_seen_ts, t.excluded
          FROM threads t
          WHERE t.channel_id = ?1 AND t.root_ts = ?2 LIMIT 1"
     );

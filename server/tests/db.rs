@@ -95,7 +95,7 @@ async fn thread_state_tracks_new_replies_resolved_and_seen() {
     db::refresh_thread(&db, "C1", "1.0").await.unwrap();
 
     // Nothing seen yet: every reply is new, not resolved.
-    let st = db::thread_states(&db, "C1", 10).await.unwrap();
+    let st = db::thread_states(&db, "C1", 10, false).await.unwrap();
     assert_eq!(st.len(), 1);
     assert_eq!(st[0].new_reply_count, 1);
     assert!(!st[0].resolved);
@@ -120,6 +120,34 @@ async fn thread_state_tracks_new_replies_resolved_and_seen() {
         .unwrap();
     let st = db::thread_state(&db, "C1", "1.0").await.unwrap().unwrap();
     assert!(st.resolved);
+}
+
+#[tokio::test]
+async fn soft_exclude_hides_thread_from_default_reads() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "b", "r1", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::refresh_thread(&db, "C1", "1.0").await.unwrap();
+    assert_eq!(db::thread_states(&db, "C1", 10, false).await.unwrap().len(), 1);
+
+    // Excluding hides it from default reads but keeps it for include_excluded.
+    db::set_thread_excluded(&db, "C1", "1.0", true).await.unwrap();
+    assert_eq!(db::thread_states(&db, "C1", 10, false).await.unwrap().len(), 0);
+    let shown = db::thread_states(&db, "C1", 10, true).await.unwrap();
+    assert_eq!(shown.len(), 1);
+    assert!(shown[0].excluded);
+    // No data deleted — the thread (root + reply) is still queryable.
+    assert_eq!(db::thread(&db, "C1", "1.0").await.unwrap().len(), 2);
+
+    // Reversible.
+    db::set_thread_excluded(&db, "C1", "1.0", false)
+        .await
+        .unwrap();
+    assert_eq!(db::thread_states(&db, "C1", 10, false).await.unwrap().len(), 1);
 }
 
 #[tokio::test]

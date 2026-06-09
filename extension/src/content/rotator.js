@@ -157,10 +157,8 @@
     }
   }
 
-  let rotating = false;
-  async function rotateTo(stop, dwellMs) {
-    if (rotating) return; // a previous stop is still running — don't stack
-    rotating = true;
+  // One stop: navigate, pull the newest window into the DOM, dwell so scraper.js ingests it.
+  async function rotateOnce(stop, dwellMs) {
     try {
       report(stop, "navigating");
       const r = await navigateTo(stop);
@@ -168,22 +166,56 @@
         report(stop, "nav-failed — " + r.reason);
         return;
       }
-      // Bring the newest messages into the DOM, then dwell so scraper.js ingests the window.
       report(stop, "loading");
       await scrollToBottom();
       report(stop, "dwelling");
       await sleep(dwellMs || 8000);
-      report(stop, "done");
     } catch (e) {
       report(stop, "error — " + (e && e.message ? e.message : e));
+    }
+  }
+
+  // Content-owned rotation loop (#47). The service worker designates this tab as the driver and
+  // pushes config; the loop then advances stops back-to-back with no gap, instead of one stop per
+  // 25s keepalive tick. Living in-page means it survives MV3 service-worker death and is not bound
+  // to the ~25s alarm floor. `startRotation` is idempotent: it refreshes config and starts the loop
+  // only if not already running; `stopRotation` lets the loop exit after the current stop.
+  const getLocal = (keys) => new Promise((r) => chrome.storage.local.get(keys, r));
+  const setLocal = (obj) => new Promise((r) => chrome.storage.local.set(obj, r));
+  let loopActive = false;
+  let loopRunning = false;
+  let cfg = { watchlist: [], dwellMs: 8000 };
+
+  async function runLoop() {
+    if (loopRunning) return; // already looping — startRotation just updated cfg
+    loopRunning = true;
+    try {
+      const stored = await getLocal(["slackerRotatorCursor"]);
+      let cursor = stored.slackerRotatorCursor ?? -1;
+      while (loopActive) {
+        const list = cfg.watchlist || [];
+        if (!list.length) {
+          await sleep(1000);
+          continue;
+        }
+        const n = list.length;
+        cursor = ((((cursor + 1) % n) + n) % n);
+        await setLocal({ slackerRotatorCursor: cursor });
+        await rotateOnce(list[cursor], cfg.dwellMs);
+      }
     } finally {
-      rotating = false;
+      loopRunning = false;
     }
   }
 
   chrome.runtime.onMessage.addListener((msg) => {
-    if (msg && msg.cmd === "rotateTo" && msg.stop) {
-      rotateTo(msg.stop, msg.dwellMs);
+    if (!msg) return;
+    if (msg.cmd === "startRotation") {
+      if (msg.config) cfg = msg.config;
+      loopActive = true;
+      runLoop();
+    } else if (msg.cmd === "stopRotation") {
+      loopActive = false;
     }
   });
 

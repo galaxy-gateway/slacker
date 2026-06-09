@@ -171,12 +171,13 @@ fn tool_defs() -> Value {
         },
         {
             "name": "list_threads",
-            "description": "Threads in a channel (by id or name), most-recently-active first. Each: root_ts, reply_count, last_ts, participants, root_text, subscribed, resolved (heuristic: check-mark reaction on the root), new_reply_count (replies newer than last_seen_ts), last_seen_ts.",
+            "description": "Threads in a channel (by id or name), most-recently-active first. Each: root_ts, reply_count, last_ts, participants, root_text, subscribed, resolved (heuristic: check-mark reaction on the root), new_reply_count (replies newer than last_seen_ts), last_seen_ts, excluded. Soft-excluded threads (#54) are hidden unless include_excluded is true.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "channel": { "type": "string", "description": "channel id or name" },
-                    "limit": { "type": "integer", "default": 50, "description": "1-1000" }
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" },
+                    "include_excluded": { "type": "boolean", "default": false, "description": "include soft-excluded threads" }
                 },
                 "required": ["channel"]
             },
@@ -358,6 +359,32 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
         },
         {
+            "name": "exclude_thread",
+            "description": "Soft-exclude a thread from default reads (#54): hide it from list_threads without deleting anything. Reversible with include_thread. For ignoring a noisy thread. Local only — does not touch Slack.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "thread_ts": { "type": "string", "description": "thread root ts" }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "include_thread",
+            "description": "Undo exclude_thread (#54): make a soft-excluded thread visible in default reads again.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "thread_ts": { "type": "string", "description": "thread root ts" }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
             "name": "navigate",
             "description": "Navigate the live Slack tab to a channel (by id or name) and scroll to the newest messages so they get scraped (#9). Drives Slack's client-side routing — no reload. Use before get_channel_history/scrape_channel_threads when the channel is not already open. Note: this changes what the Slack tab is showing.",
             "inputSchema": {
@@ -513,7 +540,10 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             let limit = i("limit").unwrap_or(50).clamp(1, 1000);
-            Ok(envelope(db::thread_states(db, &id, limit).await?, None))
+            Ok(envelope(
+                db::thread_states(db, &id, limit, b("include_excluded")).await?,
+                None,
+            ))
         }
 
         "get_channel_summary" => {
@@ -653,6 +683,18 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             control::call(
                 "scrape_thread",
                 json!({ "channel_id": id, "thread_ts": thread_ts }),
+            )
+            .await
+        }
+
+        // Soft exclude / include a thread (#54). Local governance — relay to the daemon (sole writer).
+        "exclude_thread" | "include_thread" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "set_visibility",
+                json!({ "scope": "thread", "channel_id": id, "id": thread_ts, "excluded": name == "exclude_thread" }),
             )
             .await
         }

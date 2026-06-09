@@ -58,11 +58,17 @@ the same relay.
   Agents see files via `list_files`/`get_file` and inline `files[]` on every message read.
 - **Channel rotator (#47).** Slack web only mounts the open channel's message list, so multi-channel
   coverage otherwise means keeping N tabs open. The rotator drives ONE dedicated background Slack
-  tab through a watch-list (`slackerWatchlist` in `chrome.storage`), one stop per keepalive tick.
-  The SW (`rotateTick`) reads config fresh from storage each tick (resumable across SW death),
-  picks a Slack tab that is **not** the user's focused tab (never hijacks live navigation), and
-  messages `content/rotator.js`, which client-side-navigates by clicking the sidebar channel link
-  (no full reload, so the scraper survives) and dwells so `scraper.js` ingests the rendered window.
+  tab through a watch-list (`slackerWatchlist` in `chrome.storage`). The **loop lives in the content
+  script** (`content/rotator.js`): once started it advances stops back-to-back (navigate → dwell →
+  next) with no gap, so rotation cadence is decoupled from the ~25s keepalive and survives MV3
+  service-worker death. The SW (`rotateTick`) only **reconciles** each keepalive tick — reads config
+  fresh from storage, picks a Slack tab that is **not** the user's focused tab (never hijacks live
+  navigation), pushes `startRotation` (config) to that one driver, and sends `stopRotation` to every
+  other Slack tab so exactly one loops. (Earlier versions ran one stop per tick, leaving a long
+  connected-idle gap between channels.) The popup nudges the SW (`rotatorChanged`) to reconcile
+  immediately on enable/disable/config change. The content loop client-side-navigates by clicking
+  the sidebar channel link (no full reload, so the scraper survives) and dwells so `scraper.js`
+  ingests the rendered window.
   Thread capture rides the separate `scrape_thread` path (#32). **Read-state caveat:** navigating
   into a channel marks it read in Slack — so the rotator is off by default and opt-in via the popup,
   with the side effect surfaced there. New sidebar selectors live in `selectors.js`; the cursor is
@@ -89,6 +95,15 @@ the same relay.
   `seed_thread_registry` backfills rows for threads ingested before the registry existed. The legacy
   `list_threads`-by-grouping query remains for the older code path but the MCP reads now use the
   registry.
+
+- **Local data governance (#53).** Two independent axes over stored data, both daemon-side (the
+  daemon stays the only writer) and **never touching Slack**, so they bypass the write-gate and are
+  audited in their own `data_actions` table (separate from `outbound_actions`, which is for Slack
+  writes). Soft exclude (#54): an `excluded` flag on `threads` hides a thread from default MCP reads
+  (`list_threads`/`thread_states` filter `excluded = 0` unless `include_excluded`) without deleting
+  anything — reversible via the `exclude_thread`/`include_thread` tools, which relay
+  `set_visibility` through the control socket. Mute (#55, stop ingest), hard purge (#56, delete rows
+  + unlink blobs), and retention (#59) build on the same audited, daemon-only path.
 
 ## Components & contracts
 

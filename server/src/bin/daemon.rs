@@ -216,6 +216,42 @@ impl State {
         }))
     }
 
+    /// Soft-exclude / re-include a thread (#54). Local governance — never touches Slack, so it does
+    /// not go through the write-gate; it is audited in `data_actions`. The daemon stays sole writer.
+    async fn set_visibility(&self, args: Value) -> Result<Value> {
+        let scope = args
+            .get("scope")
+            .and_then(|v| v.as_str())
+            .unwrap_or("thread");
+        if scope != "thread" {
+            return Err(anyhow!("set_visibility currently supports only thread scope (#54)"));
+        }
+        let channel = args
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("set_visibility requires channel_id"))?;
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("set_visibility requires id (thread root ts)"))?;
+        let excluded = args
+            .get("excluded")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(true);
+        db::set_thread_excluded(&self.db, channel, id, excluded).await?;
+        db::record_data_action(
+            &self.db,
+            if excluded { "exclude" } else { "include" },
+            scope,
+            Some(channel),
+            Some(id),
+            "",
+        )
+        .await
+        .ok();
+        Ok(json!({ "ok": true, "scope": scope, "id": id, "excluded": excluded }))
+    }
+
     /// Mark a thread seen (#33). MCP resolves the channel to an id and relays here via the control
     /// socket so the daemon stays the only writer.
     async fn mark_thread_seen(&self, args: Value) -> Result<Value> {
@@ -384,6 +420,8 @@ async fn main() -> Result<()> {
                     "write" => st.execute_write(args).await,
                     // Thread seen-marker (#33) — a pure DB write, never touches the extension.
                     "mark_thread_seen" => st.mark_thread_seen(args).await,
+                    // Soft exclude / include (#54) — local governance, pure DB write.
+                    "set_visibility" => st.set_visibility(args).await,
                     // File download (#35): relay fetch to the extension, then write bytes to disk.
                     "download_file" => st.download_file(args).await,
                     // Channel-wide thread sweep (#32): fire-and-forget, results stream via ingest.

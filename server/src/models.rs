@@ -116,6 +116,8 @@ pub struct ThreadState {
     pub resolved: bool,
     pub new_reply_count: i64,
     pub last_seen_ts: String,
+    /// Soft-excluded from default MCP reads (#54). Rows are kept; this only hides them.
+    pub excluded: bool,
 }
 
 /// A user + their message count, used in channel summaries (#14).
