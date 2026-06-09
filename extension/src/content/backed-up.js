@@ -34,23 +34,33 @@
     }
   }
 
+  // A thin status bar pinned to the row's left edge that widens when the mouse is over the row, with
+  // a hover tooltip. Replaces the old dot.
+  function ensureBar(c) {
+    let bar = c.querySelector(":scope > .slacker-stbar");
+    if (bar) return bar;
+    bar = document.createElement("div");
+    bar.className = "slacker-stbar";
+    bar.style.cssText =
+      "position:absolute;left:0;top:0;bottom:0;width:3px;z-index:5;border-radius:0 3px 3px 0;" +
+      "transition:width .12s ease;pointer-events:auto;opacity:.85;cursor:help;";
+    if (getComputedStyle(c).position === "static") c.style.position = "relative";
+    c.appendChild(bar);
+    // Widen on mouse-near (hovering the row), shrink on leave.
+    c.addEventListener("mouseenter", () => (bar.style.width = "8px"));
+    c.addEventListener("mouseleave", () => (bar.style.width = "3px"));
+    return bar;
+  }
+
   function mark(channel, storedSet) {
     if (onChannel() !== channel) return; // user navigated away since the query
     document.querySelectorAll(S.messageContainer).forEach((c) => {
       const ts = T.tsOf(c);
       if (!ts) return;
-      let dot = c.querySelector(":scope > .slacker-stored-dot");
-      if (!dot) {
-        dot = document.createElement("span");
-        dot.className = "slacker-stored-dot";
-        dot.style.cssText =
-          "position:absolute;left:2px;top:11px;width:6px;height:6px;border-radius:50%;z-index:5;pointer-events:none;";
-        if (getComputedStyle(c).position === "static") c.style.position = "relative";
-        c.appendChild(dot);
-      }
+      const bar = ensureBar(c);
       const stored = storedSet.has(ts);
-      dot.style.background = stored ? "#2bac76" : "#c9c9c9";
-      dot.title = stored ? "backed up by Slacker" : "not backed up yet";
+      bar.style.background = stored ? "#2bac76" : "#c9c9c9";
+      bar.title = stored ? "Slacker: backed up" : "Slacker: not backed up yet";
     });
   }
 
