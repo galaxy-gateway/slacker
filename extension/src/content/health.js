@@ -8,6 +8,20 @@
   const state = {}; // component -> { selector, count, at }
   let flushTimer = null;
 
+  // Rehydrate from storage on load. state is per-page-load in memory; without this a miss persisted
+  // in a previous session would survive forever, because a later ok() (e.g. the selector recovered
+  // after a fix) sees an empty state and never deletes the stale chrome.storage entry the badge and
+  // status bar read from. Merge without clobbering any miss/ok already recorded this load.
+  try {
+    chrome.storage.local.get("slackerUiHealth", (r) => {
+      if (chrome.runtime.lastError) return;
+      const saved = (r && r.slackerUiHealth) || {};
+      for (const k of Object.keys(saved)) if (!(k in state)) state[k] = saved[k];
+    });
+  } catch (e) {
+    /* storage unavailable; start empty */
+  }
+
   function flush() {
     try {
       chrome.storage.local.set({ slackerUiHealth: state });

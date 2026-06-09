@@ -21,7 +21,34 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
 - **Record what broke and the fix here** (date, old → new selector) so the next break is faster.
 
 ### Selector change log
-- _(none yet)_
+- **2026-06-09 (v0.38.2) — org-wide search box is now a Quill contenteditable.** Slack replaced the
+  search modal `<input>` with a Quill editor: `div[data-qa="texty_input"][aria-label="Query"]`
+  (class `ql-editor`). Symptoms: `search_slack` failed with `search input not found ...`. Fixes in
+  `selectors.js` (`searchInput` now matches the contenteditable, keyed by `aria-label=Query` to
+  avoid the message/reply composers which share `data-qa=texty_input`) and `search.js` (insert text
+  via `execCommand("insertText")` for contenteditable instead of the `HTMLInputElement.value`
+  setter, which is a no-op on a div). Result rows are `[data-qa="search_result"]` / `.c-search_message`;
+  long results are collapsed and the full text is absent from the DOM until the per-row
+  `[data-qa="search_expand"]` ("Show more") is clicked — `search.js` now clicks all of them before
+  scraping (`searchResultExpand`).
+
+## Org-wide search (search_slack) fails or returns truncated text
+
+- **`search input not found after opening search`** — the top-nav search button *toggles* the
+  modal, so a single click can close an already-open one; and on the `/search` results view the
+  field is absent until the trigger is clicked. `run()` (`content/search.js`) clicks the trigger
+  with a one-shot retry to recover from a toggle. If it still fails, the search field selector is
+  stale — re-probe the live DOM and update `searchInput` in `selectors.js`.
+- **`search button not found and Cmd/Ctrl+G fallback failed`** — the top-nav search button was
+  absent (narrow/responsive layout collapses it into a menu, or a fullscreen surface like a huddle
+  hides it) and the keyboard-shortcut fallback did not open the field either (synthetic key events
+  are `isTrusted:false`, so Slack may ignore them). Widen the window / leave the huddle, or update
+  `searchTrigger` if the button moved.
+- **Results truncated (end with `... Show more`)** — Slack only puts the full text in the DOM once
+  the row is expanded. `search.js` clicks every `[data-qa="search_expand"]` before scraping; if text
+  is still cut off, that selector changed.
+- **Fewer results than Slack shows** — the results list is virtualized; only rendered rows are
+  scraped. Raise `limit` and/or scroll the list; deeper pagination is not yet implemented.
 
 ## Alerts not firing
 

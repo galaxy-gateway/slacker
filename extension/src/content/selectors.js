@@ -63,14 +63,20 @@ const SLACKER_SELECTORS = {
 
   // Org-wide search (#48) — drive Slack's own search + scrape results. Best-effort; verify live.
   // The top-nav search is a BUTTON that opens a search modal; click it, then type in the modal input.
+  // The search field is now a Quill contenteditable (data-qa=texty_input, aria-label=Query), NOT an
+  // <input> — see search.js, which inserts text via execCommand rather than the value setter. Other
+  // texty_input editors exist (message/reply composers); the search one is keyed by aria-label=Query.
   searchTrigger: '[data-qa="top_nav_search"], button.p-top_nav__search',
   searchInput:
-    '.c-search_modal input, [data-qa="search_input"], [data-qa="jumper-input"], .p-search_autocomplete__input input, input[aria-label*="Search" i], input[data-qa="search-input"]',
+    '[data-qa="texty_input"][aria-label="Query" i], .c-search_modal [data-qa="texty_input"], .c-search_modal input, [data-qa="search_input"], [data-qa="jumper-input"], .p-search_autocomplete__input input, input[aria-label*="Search" i], input[data-qa="search-input"]',
   // A result row in the search view. Distinct DOM from channel messages; reuses the message helpers
   // best-effort for sender/text/permalink.
   searchResultRow:
     '[data-qa="search_message"], [data-qa="search-result"], .c-search_message, [data-qa="message_container"]',
   searchResultsView: '[data-qa="search_view"], [data-qa="search_results"], .p-search_page',
+  // The per-row Show more button — Slack collapses long results and does not put the full text in
+  // the DOM until this is clicked. search.js clicks all of these before scraping.
+  searchResultExpand: '[data-qa="search_expand"]',
 
   // Sidebar channel target (#47) — clicked to client-side navigate without a full reload (so the
   // content script + MutationObserver survive between rotator stops). There is no <a href>: the
