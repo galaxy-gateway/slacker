@@ -81,6 +81,30 @@
     chrome.storage.local.set({ slackerPillMinimized: false });
   });
 
+  function fmtN(n) {
+    n = n || 0;
+    return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n);
+  }
+  function fmtBytes(b) {
+    b = b || 0;
+    if (b >= 1e9) return (b / 1e9).toFixed(1) + "GB";
+    if (b >= 1e6) return (b / 1e6).toFixed(1) + "MB";
+    if (b >= 1e3) return (b / 1e3).toFixed(0) + "KB";
+    return b + "B";
+  }
+  function metricsStr(m) {
+    if (!m) return "connected · idle";
+    const parts = [
+      fmtN(m.messages) + " msgs",
+      fmtN(m.channels) + " ch",
+      fmtN(m.watched) + " watched",
+    ];
+    if (m.files) parts.push(fmtN(m.files_downloaded) + "/" + fmtN(m.files) + " files");
+    if (m.alerts) parts.push(fmtN(m.alerts) + " alerts");
+    parts.push(fmtBytes(m.db_bytes) + " db");
+    return parts.join(" · ");
+  }
+
   function render(s) {
     const connected = s.slackerStatus === "connected";
     const broken = !!s.slackerSelectorBroken;
@@ -102,7 +126,7 @@
     } else if (!connected) {
       activity = "daemon offline (ws://127.0.0.1:8765) — start it with make serve";
     } else {
-      activity = "connected · idle";
+      activity = metricsStr(s.slackerMetrics);
     }
 
     const cls = "dot " + (broken ? "warn" : connected ? "on" : "off");
@@ -120,6 +144,7 @@
     "slackerRotatorEnabled",
     "slackerSelectorBroken",
     "slackerUiHealth",
+    "slackerMetrics",
     "slackerPillMinimized",
   ];
   chrome.storage.local.get(KEYS, render);

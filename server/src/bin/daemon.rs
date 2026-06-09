@@ -22,8 +22,8 @@ use slacker::control;
 use slacker::db::{self, Db};
 use slacker::models::AlertRule;
 use slacker::protocol::{
-    AckData, AlertPush, Command, CommandResult, Inbound, Outbound, StoredResult, ThreadStateResult,
-    PROTOCOL_VERSION,
+    AckData, AlertPush, Command, CommandResult, Inbound, Outbound, StatsResult, StoredResult,
+    ThreadStateResult, PROTOCOL_VERSION,
 };
 use slacker::safety;
 
@@ -968,6 +968,29 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             })],
             Err(e) => {
                 tracing::debug!(error = %e, "query_stored failed");
+                vec![]
+            }
+        },
+
+        // Store metrics (#69): counts + the SQLite file size.
+        Inbound::QueryStats => match db::stats(&state.db).await {
+            Ok((messages, channels, threads, watched, files, files_downloaded, alerts)) => {
+                let db_bytes = std::fs::metadata(slacker::db_path())
+                    .map(|m| m.len())
+                    .unwrap_or(0);
+                vec![Outbound::Stats(StatsResult {
+                    messages,
+                    channels,
+                    threads,
+                    watched,
+                    files,
+                    files_downloaded,
+                    alerts,
+                    db_bytes,
+                })]
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "query_stats failed");
                 vec![]
             }
         },

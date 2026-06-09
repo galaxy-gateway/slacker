@@ -10,7 +10,8 @@ const SLACKER_PROTOCOL = {
   // v3 (#57): adds the data_action governance frame
   // v4 (#58): adds query_stored / stored_result for the backed-up indicator
   // v5 (#65): adds query_thread_state / thread_state
-  VERSION: 5,
+  // v6 (#69): adds query_stats / stats
+  VERSION: 6,
 
   // extension -> daemon
   HELLO: "hello",
@@ -23,6 +24,7 @@ const SLACKER_PROTOCOL = {
   DATA_ACTION: "data_action",
   QUERY_STORED: "query_stored",
   QUERY_THREAD_STATE: "query_thread_state",
+  QUERY_STATS: "query_stats",
   PING: "ping",
 
   // daemon -> extension
@@ -32,6 +34,7 @@ const SLACKER_PROTOCOL = {
   COMMAND: "command",
   STORED_RESULT: "stored_result",
   THREAD_STATE: "thread_state",
+  STATS: "stats",
 
   // default daemon endpoint
   WS_URL: "ws://127.0.0.1:8765",

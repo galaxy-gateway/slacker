@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 /// v3 (#57): adds the `data_action` governance frame.
 /// v4 (#58): adds `query_stored` / `stored_result` for the backed-up indicator.
 /// v5 (#65): adds `query_thread_state` / `thread_state`.
-pub const PROTOCOL_VERSION: u32 = 5;
+/// v6 (#69): adds `query_stats` / `stats`.
+pub const PROTOCOL_VERSION: u32 = 6;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -34,6 +35,8 @@ pub enum Inbound {
     QueryStored(QueryStored),
     /// Ask a thread's governance state (#65). Daemon replies `thread_state`.
     QueryThreadState(QueryThreadState),
+    /// Ask for store metrics (#69). Daemon replies `stats`.
+    QueryStats,
 }
 
 /// Ask the muted/excluded/subscribed flags for a thread (#65).
@@ -186,6 +189,20 @@ pub enum Outbound {
     StoredResult(StoredResult),
     /// Reply to `query_thread_state`: a thread's governance flags (#65).
     ThreadState(ThreadStateResult),
+    /// Reply to `query_stats`: store metrics (#69).
+    Stats(StatsResult),
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct StatsResult {
+    pub messages: i64,
+    pub channels: i64,
+    pub threads: i64,
+    pub watched: i64,
+    pub files: i64,
+    pub files_downloaded: i64,
+    pub alerts: i64,
+    pub db_bytes: u64,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -77,6 +77,10 @@ function connect() {
         );
       });
     }
+    if (msg.type === P.STATS) {
+      // Store metrics for the bottom bar / popup (#69).
+      chrome.storage.local.set({ slackerMetrics: msg.data });
+    }
     if (msg.type === P.ALERT) {
       const a = msg.data || {};
       chrome.notifications.create({
@@ -359,6 +363,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
   else
     try {
       ws.send(JSON.stringify({ type: P.PING }));
+      ws.send(JSON.stringify({ type: P.QUERY_STATS })); // refresh metrics for the bar (#69)
     } catch {}
   rotateTick(); // fire-and-forget; no-op unless the rotator is enabled
 });

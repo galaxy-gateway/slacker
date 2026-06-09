@@ -894,6 +894,26 @@ pub async fn downloaded_files_oldest_first(db: &Db) -> Result<Vec<crate::models:
     .await?)
 }
 
+/// Store metrics (#69): counts across the main tables. Bytes are added by the daemon (it stats the
+/// DB file). Returns (messages, channels, threads, watched, files, files_downloaded, alerts).
+pub async fn stats(db: &Db) -> Result<(i64, i64, i64, i64, i64, i64, i64)> {
+    let count = |sql: &'static str| async move {
+        sqlx::query_scalar::<_, i64>(sql)
+            .fetch_one(db)
+            .await
+            .unwrap_or(0)
+    };
+    Ok((
+        count("SELECT COUNT(*) FROM messages").await,
+        count("SELECT COUNT(*) FROM channels").await,
+        count("SELECT COUNT(*) FROM threads").await,
+        count("SELECT COUNT(*) FROM threads WHERE subscribed = 1 AND muted = 0").await,
+        count("SELECT COUNT(*) FROM files").await,
+        count("SELECT COUNT(*) FROM files WHERE local_path <> ''").await,
+        count("SELECT COUNT(*) FROM alerts").await,
+    ))
+}
+
 /// A thread's governance flags (muted, excluded, subscribed) (#65), or all-false if unregistered.
 pub async fn thread_flags(db: &Db, channel_id: &str, root_ts: &str) -> Result<(bool, bool, bool)> {
     let row: Option<(bool, bool, bool)> = sqlx::query_as(

@@ -95,6 +95,14 @@ button's current-state display.
 { "type": "thread_state", "data": { "channel_id": "C123", "thread_ts": "1717600001.002", "muted": false, "excluded": false, "subscribed": true } }
 ```
 
+### `query_stats` / `stats` (v6, #69)
+Extension → daemon: store metrics? Daemon replies `stats`. The SW requests it on the keepalive tick;
+the bottom bar displays it.
+```json
+{ "type": "query_stats" }
+{ "type": "stats", "data": { "messages": 1234, "channels": 4, "threads": 30, "watched": 3, "files": 12, "files_downloaded": 5, "alerts": 2, "db_bytes": 3400000 } }
+```
+
 ### `ping`
 Keepalive. Daemon replies `pong`.
 
