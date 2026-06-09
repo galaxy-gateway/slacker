@@ -78,9 +78,59 @@
     return submitText(document, a.text);
   }
 
+  // Reveal a message row's hover toolbar so its action buttons mount.
+  async function hoverRow(el) {
+    for (const type of ["pointerover", "pointerenter", "mouseover", "mouseenter", "mousemove"]) {
+      el.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true }));
+    }
+    await sleep(150);
+  }
+
+  // Locate the root message row to thread off of. `thread_ts` may be a real numeric ts (matched
+  // against the row's data-ts) OR — to sidestep ts round-trip mangling — any unique text snippet of
+  // the root, matched against the row's rendered text. Only rows currently mounted in the virtual
+  // list are searchable, so the root must be in view (it is, for a recent message).
+  function findRoot(a) {
+    const key = (a.thread_ts || "").trim();
+    if (!key) return null;
+    const rows = Array.from(document.querySelectorAll(S.messageContainer));
+    if (/^[0-9]+\.[0-9]+$/.test(key)) {
+      return rows.find((c) => T.tsOf(c) === key) || null;
+    }
+    return rows.find((c) => (c.innerText || "").includes(key)) || null;
+  }
+
+  // Open the thread pane for a root row: click its existing reply bar if it already has replies,
+  // else hover and click the "Reply in thread" toolbar button to START the thread. Waits for the
+  // flexpane to mount.
+  async function openThreadFor(root) {
+    const bar = root.querySelector(S.threadReplyBar);
+    if (bar) {
+      bar.click();
+    } else {
+      await hoverRow(root);
+      const btn = root.querySelector(S.startThreadButton) || document.querySelector(S.startThreadButton);
+      if (!btn) throw new Error("reply-in-thread button not found (hover selector stale — see selectors.js)");
+      btn.click();
+    }
+    for (let i = 0; i < 30; i++) {
+      const pane = document.querySelector(S.threadPane);
+      if (pane && pane.querySelector(S.composeBox)) return pane;
+      await sleep(100);
+    }
+    throw new Error("thread pane did not open");
+  }
+
   async function replyInThread(a) {
-    const pane = document.querySelector(S.threadPane);
-    if (!pane) throw new Error("thread pane not open — open the thread first");
+    // If a pane is already open, post there (lets the caller pile many replies into one thread).
+    // Otherwise open the thread on the named root first — no manual click required.
+    let pane = document.querySelector(S.threadPane);
+    if (!pane) {
+      const root = findRoot(a);
+      if (!root)
+        throw new Error("thread root not in view (scroll it into view, or pass a unique text marker as thread_ts)");
+      pane = await openThreadFor(root);
+    }
     return submitText(pane, a.text);
   }
 

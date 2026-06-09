@@ -48,6 +48,15 @@ const SLACKER_SELECTORS = {
   // re-scrape (#32). Best-effort; verify against live Slack.
   threadReplyBar:
     '[data-qa="reply_bar_view_thread"], [data-qa="thread_message_reply_bar"], [data-qa="reply_bar"], .c-message__reply_bar, .p-threads_view_load_newer',
+  // The hover-toolbar "Reply in thread" button on a message that has NO replies yet — clicked to
+  // START a thread (open the pane) so reply_in_thread can post the first reply. The toolbar mounts
+  // on hover; target it by data-qa first, then aria-label as a class-name-proof fallback. Verify
+  // against live Slack — this is one of the most UI-fragile selectors.
+  startThreadButton:
+    '[data-qa="start_thread"], [data-qa="reply_in_thread"], [data-qa="message_actions__reply_in_thread"], button[aria-label="Reply in thread"], button[aria-label^="Reply in thread"], button[data-qa="reply"]',
+  // Container that holds the hover action buttons; used to hunt the start-thread button when it
+  // mounts outside the message row.
+  messageActions: '[data-qa="message_actions"], .c-message_actions__group, .c-message_actions__container',
 
   // Channel header — used to derive the current channel name/id.
   channelHeaderName: '[data-qa="channel_name"], .p-view_header__channel_title',
