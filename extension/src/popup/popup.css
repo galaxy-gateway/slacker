@@ -1,35 +1,39 @@
 * { box-sizing: border-box; font-family: -apple-system, system-ui, sans-serif; }
-body { width: auto; min-width: 600px; max-width: 860px; margin: 0; padding: 12px; color: #1d1c1d; }
+/* Dark theme so the popup reads as part of the dark bottom bar (#68). */
+body { width: auto; min-width: 600px; max-width: 860px; margin: 0; padding: 12px; background: #1d1c1d; color: #e6e6e6; }
 header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
-h1 { font-size: 16px; margin: 0; }
-h2 { font-size: 12px; text-transform: uppercase; color: #616061; margin: 0 0 6px; }
+h1 { font-size: 16px; margin: 0; color: #fff; }
+h2 { font-size: 12px; text-transform: uppercase; color: #9b9b9b; margin: 0 0 6px; }
 h2 ~ h2 { margin-top: 16px; }
-
-/* Vertical-tab layout (#68): rail on the left, active mode on the right. */
-.app { display: flex; gap: 14px; align-items: flex-start; }
-.rail { display: flex; flex-direction: column; gap: 2px; flex: none; width: 116px; border-right: 1px solid #ececec; padding-right: 8px; }
-.rail button { background: none; color: #1d1c1d; text-align: left; border: none; border-radius: 6px; padding: 7px 10px; cursor: pointer; font-size: 12px; }
-.rail button:hover { background: #f4f4f4; }
-.rail button.active { background: #1264a3; color: #fff; }
-.content { flex: 1; min-width: 0; }
-.content section { margin: 0; }
 .status { font-size: 11px; padding: 2px 8px; border-radius: 10px; color: #fff; }
 .status.connected { background: #2eb67d; }
 .status.disconnected { background: #e01e5a; }
-.muted { color: #616061; font-size: 11px; }
-.warn { margin-top: 6px; padding: 6px 8px; background: #fdeaef; border: 1px solid #e01e5a; border-radius: 4px; font-size: 11px; color: #8a1538; }
-.warn code { background: #f6dde4; padding: 0 3px; border-radius: 3px; }
+.muted { color: #9b9b9b; font-size: 11px; }
+.warn { margin-top: 6px; padding: 6px 8px; background: #3a1f27; border: 1px solid #e01e5a; border-radius: 4px; font-size: 11px; color: #f3b6c4; }
+.warn code { background: #50232f; padding: 0 3px; border-radius: 3px; }
+.danger { color: #ff6b8a; }
+
+/* Vertical-tab layout: rail on the left, active mode on the right. */
+.app { display: flex; gap: 14px; align-items: flex-start; }
+.rail { display: flex; flex-direction: column; gap: 2px; flex: none; width: 116px; border-right: 1px solid #333; padding-right: 8px; }
+.rail button { background: none; color: #d6d6d6; text-align: left; border: none; border-radius: 6px; padding: 7px 10px; cursor: pointer; font-size: 12px; }
+.rail button:hover { background: #2a2a2a; }
+.rail button.active { background: #1264a3; color: #fff; }
+.content { flex: 1; min-width: 0; }
+.content section { margin: 0; }
+
 form, .row { display: flex; gap: 4px; }
 .row { margin-bottom: 4px; }
-#backfill-stop { background: #e01e5a; }
-.danger { color: #e01e5a; }
 .ck { display: block; font-size: 12px; margin: 3px 0; }
-.fld { display: block; font-size: 11px; color: #616061; margin: 5px 0; }
-.fld input { display: block; width: 100%; margin-top: 2px; }
-select, input, button { font-size: 12px; padding: 4px 6px; border: 1px solid #ddd; border-radius: 4px; }
+.fld { display: block; font-size: 11px; color: #9b9b9b; margin: 5px 0; }
+.fld input, .fld textarea { display: block; width: 100%; margin-top: 2px; }
+select, input, textarea, button { font-size: 12px; padding: 4px 6px; border: 1px solid #3a3a3a; border-radius: 4px; background: #2a2a2a; color: #e6e6e6; }
 input { flex: 1; }
 button { background: #007a5a; color: #fff; border: none; cursor: pointer; }
+#backfill-stop, #r-unpin { background: #e01e5a; }
 ul { list-style: none; padding: 0; margin: 8px 0 0; }
-li { display: flex; justify-content: space-between; align-items: center; padding: 4px 0; font-size: 12px; border-top: 1px solid #f0f0f0; }
-li .kind { color: #616061; margin-right: 6px; }
-li button { background: none; color: #e01e5a; border: none; cursor: pointer; padding: 0 4px; }
+li { display: flex; justify-content: space-between; align-items: center; gap: 6px; padding: 4px 0; font-size: 12px; border-top: 1px solid #2c2c2c; }
+li .kind { color: #9b9b9b; margin-right: 6px; }
+li .dm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li button { background: none; color: #ff6b8a; border: 1px solid #3a3a3a; cursor: pointer; padding: 2px 6px; }
+li button.danger { color: #ff6b8a; border-color: #5a2030; }

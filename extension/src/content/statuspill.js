@@ -28,8 +28,8 @@
     "border-radius:50%;background:#1d1c1d;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;" +
     "display:flex;align-items:center;justify-content:center;}" +
     ".panel{pointer-events:auto;position:fixed;left:0;right:0;bottom:0;height:0;z-index:1;" +
-    "box-sizing:border-box;background:#fff;border-top:1px solid #cfcfcf;overflow:hidden;" +
-    "transition:height .2s ease;box-shadow:0 -2px 12px rgba(0,0,0,.18);}" +
+    "box-sizing:border-box;background:#1d1c1d;border-top:1px solid #3a3a3a;overflow:hidden;" +
+    "transition:height .2s ease;box-shadow:0 -2px 12px rgba(0,0,0,.35);}" +
     ".panel iframe{width:100%;height:100%;border:0;display:block;}" +
     ".hidden{display:none;}" +
     "</style>" +
@@ -91,7 +91,9 @@
   // overlaid. The panel sits directly above the bar and takes ~46% of the viewport.
   function layout() {
     const barH = minimized ? 0 : Math.ceil(bar.getBoundingClientRect().height) || 26;
-    const panelH = panelOpen ? Math.round(window.innerHeight * 0.46) : 0;
+    // Never show the panel while the bar is hidden (no toggle would be reachable). Cap at 300px;
+    // the embedded popup (iframe) scrolls internally when its content is taller.
+    const panelH = panelOpen && !minimized ? Math.min(300, window.innerHeight - barH - 20) : 0;
     // The panel sits behind the bar at bottom:0 and grows upward; pad its bottom by the bar height
     // so the iframe content clears the bar. Reserve the larger of bar/panel (panel covers the bar).
     panel.style.height = panelH + "px";
@@ -114,7 +116,9 @@
   window.addEventListener("resize", layout);
 
   root.getElementById("x").addEventListener("click", () => {
-    chrome.storage.local.set({ slackerPillMinimized: true });
+    // Hiding the bar also closes the panel — otherwise the panel stays up with no toggle to
+    // collapse it (the bar that hosts the toggle is gone).
+    chrome.storage.local.set({ slackerPillMinimized: true, slackerPanelOpen: false });
   });
   handle.addEventListener("click", () => {
     chrome.storage.local.set({ slackerPillMinimized: false });
