@@ -295,7 +295,11 @@ async function pickScraperTab() {
   const focused = slackerFocusedTabId != null ? slackerFocusedTabId : await focusedTabId();
   const candidates = tabs.filter((t) => t.id !== focused);
   if (!candidates.length) return { tab: null, reason: "only-focused-tab" };
-  return { tab: candidates[0], count: candidates.length };
+  // Prefer a tab that is the active (foreground) tab of its window — Slack only renders a visible
+  // tab, so a hidden background tab cannot be scraped. (active:true in a non-focused window = visible
+  // but not the user's tab — ideal.)
+  const visible = candidates.find((t) => t.active);
+  return { tab: visible || candidates[0], count: candidates.length, hidden: !visible };
 }
 
 // Tell a tab to stop its rotation loop (no-op if it has no rotator / loop). Swallow lastError for

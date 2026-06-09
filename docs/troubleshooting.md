@@ -143,6 +143,18 @@ This is the expected failure mode of DOM scraping. Slack changed its markup.
   no matched list reports `scrollable=true` and no ancestor scrolls, the scroller selector needs
   updating in `selectors.js` for the current Slack build.
 
+## Rotator switches channels but captures nothing (status: "no scroller" / "tab hidden")
+
+- Symptom: the rotator navigates + dwells, but the latest messages are not captured and the pill
+  shows `dwelling (no scroller)` or `tab hidden`.
+- Cause: **Slack does not render a hidden (background) tab's message list** — `document.hidden` is
+  true for any tab that is not the active/foreground tab of its window, and Slack throttles it. With
+  no rows mounted there is nothing to scroll or scrape.
+- Fix: the rotation tab must be **visible** — the **active tab of a separate window** (an unfocused
+  window is fine; its active tab still renders). A background tab in the same window as your active
+  tab will not work. Pin that visible tab with the popup's "Pin this tab", or let auto-pick prefer a
+  visible (`active`) Slack tab. `scrollToBottom` reports `tab hidden …` when it detects this.
+
 ## Rotator (#47) does not switch channels
 
 - Symptom: the rotator is enabled but the background tab never navigates; popup status stays

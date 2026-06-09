@@ -148,7 +148,11 @@
   // Returns a short diagnostic string (reported to the pill + console) so we can see what happened
   // in the background tab — where the scroller may resolve differently than in a focused tab.
   async function scrollToBottom() {
-    let info = "no scroller";
+    // Slack does not render a hidden (background) tab's message list, so there's nothing to scroll
+    // or scrape. Only a tab that is the active/foreground tab of its window renders.
+    let info = document.hidden
+      ? "tab hidden — Slack throttles background tabs; make the rotation tab the active tab of a separate window"
+      : "no scroller";
     for (let i = 0; i < 8; i++) {
       const sc = messageScroller();
       if (!sc) {
