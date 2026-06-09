@@ -96,9 +96,9 @@
       })
     );
     menu.appendChild(
-      menuItem("Forget thread", () => {
+      menuItem("Forget & mute thread", () => {
         const x = ctx() || c;
-        if (window.confirm("Delete this thread's stored data? This cannot be undone.")) {
+        if (window.confirm("Delete this thread's stored data and stop collecting it? This cannot be undone.")) {
           dataAction("forget", { scope: "thread", channel_id: x.channel_id, id: x.thread_ts });
           flash("forgotten");
         }
