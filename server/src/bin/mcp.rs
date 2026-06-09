@@ -55,6 +55,8 @@ async fn main() -> Result<()> {
             "ping" => Some(ok(id, json!({}))),
             "tools/list" => Some(ok(id, json!({ "tools": tool_defs() }))),
             "tools/call" => Some(handle_tool_call(&db, id, &req).await),
+            "prompts/list" => Some(ok(id, prompts_list())),
+            "prompts/get" => Some(handle_prompt_get(&db, id, &req).await),
             _ if id.is_some() => Some(err(id, -32601, "method not found")),
             _ => None,
         };
@@ -80,9 +82,63 @@ fn err(id: Option<Value>, code: i64, msg: &str) -> Value {
 fn initialize_result() -> Value {
     json!({
         "protocolVersion": PROTOCOL_VERSION,
-        "capabilities": { "tools": {} },
+        "capabilities": { "tools": {}, "prompts": {} },
         "serverInfo": { "name": "slacker", "version": env!("CARGO_PKG_VERSION") }
     })
+}
+
+// MCP prompts (#26): reusable prompt templates the client can surface.
+fn prompts_list() -> Value {
+    json!({
+        "prompts": [
+            {
+                "name": "thread_digest",
+                "description": "Summarize a Slack thread into decisions, action items, and open questions.",
+                "arguments": [
+                    { "name": "channel", "description": "channel id or name", "required": true },
+                    { "name": "thread_ts", "description": "thread root ts", "required": true }
+                ]
+            }
+        ]
+    })
+}
+
+// prompts/get for thread_digest: pull the thread from the DB and embed it in a digest prompt.
+async fn handle_prompt_get(db: &Db, id: Option<Value>, req: &Value) -> Value {
+    let params = req.get("params");
+    let name = params.and_then(|p| p.get("name")).and_then(|v| v.as_str()).unwrap_or("");
+    if name != "thread_digest" {
+        return err(id, -32602, "unknown prompt");
+    }
+    let args = params.and_then(|p| p.get("arguments"));
+    let get = |k: &str| args.and_then(|a| a.get(k)).and_then(|v| v.as_str());
+    let (channel, thread_ts) = match (get("channel"), get("thread_ts")) {
+        (Some(c), Some(t)) => (c, t),
+        _ => return err(id, -32602, "thread_digest requires channel and thread_ts"),
+    };
+    let cid = db::resolve_channel(db, channel)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| channel.to_string());
+    let msgs = db::thread(db, &cid, thread_ts).await.unwrap_or_default();
+    let transcript = msgs
+        .iter()
+        .map(|m| format!("{}: {}", m.user, m.text))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let text = format!(
+        "Summarize the following Slack thread into three sections — Decisions, Action items (with \
+         owners if stated), and Open questions. Be concise, use bullet points, and write none for \
+         any empty section.\n\nThread:\n{transcript}"
+    );
+    ok(
+        id,
+        json!({
+            "description": "Digest a Slack thread into decisions / action items / open questions",
+            "messages": [ { "role": "user", "content": { "type": "text", "text": text } } ]
+        }),
+    )
 }
 
 fn tool_defs() -> Value {
