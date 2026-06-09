@@ -246,11 +246,68 @@ function refreshRotator() {
   );
 }
 
+// --- Data management (#57): mute / purge stored channels ---
+const dmList = document.getElementById("dm-list");
+
+function dataAction(action, args) {
+  chrome.runtime.sendMessage({ cmd: "dataAction", action, args }, () => void chrome.runtime.lastError);
+}
+
+function mkBtn(text, onClick, cls) {
+  const b = document.createElement("button");
+  b.textContent = text;
+  if (cls) b.className = cls;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+function refreshDataMgmt() {
+  chrome.storage.local.get(["slackerSeenChannels"], (r) => {
+    const map = r.slackerSeenChannels || {};
+    const chans = Object.values(map).sort((a, b) => (b.seen || 0) - (a.seen || 0));
+    dmList.innerHTML = "";
+    if (!chans.length) {
+      const li = document.createElement("li");
+      li.className = "muted";
+      li.textContent = "no channels seen yet";
+      dmList.appendChild(li);
+      return;
+    }
+    chans.forEach((c) => {
+      const li = document.createElement("li");
+      const name = document.createElement("span");
+      name.className = "dm-name";
+      name.textContent = c.name || c.id;
+      li.appendChild(name);
+      li.appendChild(
+        mkBtn("mute", () => dataAction("set_mute", { scope: "channel", channel_id: c.id, muted: true }))
+      );
+      li.appendChild(
+        mkBtn("unmute", () => dataAction("set_mute", { scope: "channel", channel_id: c.id, muted: false }))
+      );
+      li.appendChild(
+        mkBtn(
+          "purge",
+          () => {
+            if (window.confirm("Delete ALL stored data for " + (c.name || c.id) + "? This cannot be undone.")) {
+              dataAction("forget", { scope: "channel", channel_id: c.id });
+            }
+          },
+          "danger"
+        )
+      );
+      dmList.appendChild(li);
+    });
+  });
+}
+
 refreshStatus();
 refreshBackfill();
 refreshRotator();
+refreshDataMgmt();
 setInterval(() => {
   refreshStatus();
   refreshBackfill();
   refreshRotator();
+  refreshDataMgmt();
 }, 1000);

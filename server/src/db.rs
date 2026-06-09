@@ -803,6 +803,73 @@ pub async fn clear_local_paths_in_scope(
     .await
 }
 
+/// Retention policy (#59), or the default (off) if unset.
+pub async fn get_retention_config(db: &Db) -> Result<crate::models::RetentionConfig> {
+    let raw: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'retention_config'")
+            .fetch_optional(db)
+            .await?;
+    Ok(raw
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default())
+}
+
+/// Persist the retention policy (#59).
+pub async fn set_retention_config(db: &Db, cfg: &crate::models::RetentionConfig) -> Result<()> {
+    let value = serde_json::to_string(cfg)?;
+    sqlx::query(
+        "INSERT INTO settings (key, value) VALUES ('retention_config', ?1)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(value)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Age-based purge (#59): delete messages (and their reactions + files) ingested before `cutoff`
+/// (epoch seconds). Returns the rows removed. Threads registry rows are left (small, harmless).
+pub async fn purge_messages_older_than(
+    db: &Db,
+    cutoff: i64,
+) -> Result<crate::models::PurgeCounts> {
+    // Delete reactions of soon-to-be-deleted messages first (no ingested_at of their own).
+    let reactions = sqlx::query(
+        "DELETE FROM reactions WHERE (channel_id, ts) IN
+            (SELECT channel_id, ts FROM messages WHERE ingested_at < ?1)",
+    )
+    .bind(cutoff)
+    .execute(db)
+    .await?
+    .rows_affected() as i64;
+    let files = sqlx::query("DELETE FROM files WHERE ingested_at < ?1")
+        .bind(cutoff)
+        .execute(db)
+        .await?
+        .rows_affected() as i64;
+    let messages = sqlx::query("DELETE FROM messages WHERE ingested_at < ?1")
+        .bind(cutoff)
+        .execute(db)
+        .await?
+        .rows_affected() as i64;
+    Ok(crate::models::PurgeCounts {
+        messages,
+        reactions,
+        threads: 0,
+        files,
+    })
+}
+
+/// Downloaded files (local_path set), oldest first (#59) — the LRU eviction order for the file cap.
+pub async fn downloaded_files_oldest_first(db: &Db) -> Result<Vec<crate::models::FileRow>> {
+    Ok(sqlx::query_as::<_, crate::models::FileRow>(
+        "SELECT channel_id, ts, name, url, mimetype, thumb_url, is_snippet, ingested_at, local_path
+         FROM files WHERE local_path <> '' ORDER BY ingested_at ASC",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
 /// Registry-backed thread list (#30), most-recently-active first. Optionally restrict to a channel.
 pub async fn thread_registry(
     db: &Db,

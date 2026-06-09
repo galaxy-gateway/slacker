@@ -7,7 +7,8 @@
 const SLACKER_PROTOCOL = {
   // wire-contract version; must match PROTOCOL_VERSION in server/src/protocol.rs (#46)
   // v2 (#9): adds command / command_result relay frames
-  VERSION: 2,
+  // v3 (#57): adds the data_action governance frame
+  VERSION: 3,
 
   // extension -> daemon
   HELLO: "hello",
@@ -17,6 +18,7 @@ const SLACKER_PROTOCOL = {
   REACTION: "reaction",
   SET_RULES: "set_rules",
   SET_WRITE_CONFIG: "set_write_config",
+  DATA_ACTION: "data_action",
   PING: "ping",
 
   // daemon -> extension

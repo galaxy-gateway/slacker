@@ -65,6 +65,15 @@ Update the write-as-user policy from the popup. Daemon persists it and replies `
 get a longer relay budget (the human has to click), so a slow confirm is no longer mis-logged as
 `failed`.
 
+### `data_action` (v3, #57)
+A local data-governance action from the popup UI. `action` selects the daemon handler; `args`
+carries its parameters. Same operations MCP reaches via the control socket, but extension-driven.
+Local only — never touches Slack. Fire-and-forget (no result frame).
+```json
+{ "type": "data_action", "data": { "action": "set_mute", "args": { "scope": "channel", "channel_id": "C123", "muted": true } } }
+```
+`action`: `set_mute` (#55), `set_visibility` (#54), `forget` (#56).
+
 ### `ping`
 Keepalive. Daemon replies `pong`.
 

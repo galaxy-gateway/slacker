@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 /// Wire-contract version. Bump when a frame's shape changes incompatibly. The extension sends its
 /// version in `hello`; the daemon replies with its own in `ack` and warns on mismatch (#46).
 /// v2 (#9): adds the `command` / `command_result` relay frames.
-pub const PROTOCOL_VERSION: u32 = 2;
+/// v3 (#57): adds the `data_action` governance frame.
+pub const PROTOCOL_VERSION: u32 = 3;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -24,6 +25,18 @@ pub enum Inbound {
     CommandResult(CommandResult),
     /// Update the write-as-user policy from the popup (#22).
     SetWriteConfig(crate::models::WriteConfig),
+    /// Local data-governance action from the popup (#57): mute / exclude / forget. The same
+    /// operations MCP reaches via the control socket, but driven from the extension UI.
+    DataAction(DataActionFrame),
+}
+
+/// A governance action issued from the popup (#57). `action` selects the daemon handler
+/// (`set_mute` | `set_visibility` | `forget`); `args` carries its parameters.
+#[derive(Debug, Clone, Deserialize)]
+pub struct DataActionFrame {
+    pub action: String,
+    #[serde(default)]
+    pub args: serde_json::Value,
 }
 
 /// Result of a relayed command, keyed by the daemon-assigned `id`.

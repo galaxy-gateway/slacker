@@ -61,6 +61,16 @@ pub struct FileRow {
     pub local_path: String,
 }
 
+/// Automatic retention policy (#59). Off by default (both 0). Age purges messages by `ingested_at`;
+/// the file cap evicts oldest downloaded blobs (keeping metadata) once total bytes exceed it.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct RetentionConfig {
+    #[serde(default)]
+    pub max_age_days: i64,
+    #[serde(default)]
+    pub max_file_bytes: i64,
+}
+
 /// Row counts removed (or that would be removed, for a dry run) by a hard purge (#56).
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
 pub struct PurgeCounts {

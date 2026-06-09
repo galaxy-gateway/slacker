@@ -472,6 +472,30 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
         },
         {
+            "name": "get_retention_policy",
+            "description": "Current automatic retention policy (#59): max_age_days (purge messages older than this) and max_file_bytes (cap total downloaded file bytes, evicting oldest blobs). 0 = that bound is off.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": read_only()
+        },
+        {
+            "name": "set_retention_policy",
+            "description": "Set the automatic retention policy (#59). max_age_days purges messages older than N days (by ingest time); max_file_bytes caps total downloaded file bytes (oldest blobs evicted, metadata kept). 0 disables a bound. Off by default. The daemon sweeps on a timer; use run_retention to apply now.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "max_age_days": { "type": "integer", "default": 0, "description": "0 = no age purge" },
+                    "max_file_bytes": { "type": "integer", "default": 0, "description": "0 = no file cap" }
+                }
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "run_retention",
+            "description": "Run the retention sweep now (#59) instead of waiting for the timer. Applies the current policy: age-purges old messages and evicts over-cap file blobs. Returns what it removed.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
+        },
+        {
             "name": "navigate",
             "description": "Navigate the live Slack tab to a channel (by id or name) and scroll to the newest messages so they get scraped (#9). Drives Slack's client-side routing — no reload. Use before get_channel_history/scrape_channel_threads when the channel is not already open. Note: this changes what the Slack tab is showing.",
             "inputSchema": {
@@ -773,6 +797,17 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             )
             .await
         }
+
+        // Retention policy (#59). Local governance.
+        "get_retention_policy" => control::call("get_retention_config", json!({})).await,
+        "set_retention_policy" => {
+            control::call(
+                "set_retention_config",
+                json!({ "max_age_days": i("max_age_days").unwrap_or(0), "max_file_bytes": i("max_file_bytes").unwrap_or(0) }),
+            )
+            .await
+        }
+        "run_retention" => control::call("run_retention", json!({})).await,
 
         // Mute / unmute (#55). Local governance — relay set_mute to the daemon (sole writer).
         "mute_thread" | "unmute_thread" => {

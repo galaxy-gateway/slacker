@@ -159,10 +159,35 @@ function setStatus(state) {
   chrome.storage.local.set({ slackerStatus: state, slackerStatusAt: Date.now() });
 }
 
+// Channels Slacker has seen (#57), for the popup data-management list. Kept in memory + mirrored to
+// storage; only written when a new channel or name appears (not on every message).
+let seenChannels = {};
+chrome.storage.local.get(["slackerSeenChannels"], (r) => {
+  seenChannels = r.slackerSeenChannels || {};
+});
+function recordSeenChannel(id, name) {
+  if (!id) return;
+  const prev = seenChannels[id];
+  const newName = name || (prev && prev.name) || "";
+  if (prev && prev.name === newName) {
+    prev.seen = Date.now();
+    return; // nothing meaningful changed — skip the storage write
+  }
+  seenChannels[id] = { id, name: newName, seen: Date.now() };
+  chrome.storage.local.set({ slackerSeenChannels: seenChannels });
+}
+
 // Messages from content scripts -> forward to daemon.
 chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
   if (payload && payload.type) {
+    if (payload.type === P.MESSAGE && payload.data) {
+      recordSeenChannel(payload.data.channel_id, payload.data.channel_name);
+    }
     enqueue(payload);
+  }
+  // Popup data-management action (#57): mute / exclude / forget, sent to the daemon as a frame.
+  if (payload && payload.cmd === "dataAction") {
+    enqueue({ type: P.DATA_ACTION, data: { action: payload.action, args: payload.args || {} } });
   }
   // Popup can request current status / update rules.
   if (payload && payload.cmd === "getStatus") {

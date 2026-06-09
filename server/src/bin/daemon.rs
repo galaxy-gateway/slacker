@@ -52,6 +52,14 @@ fn max_download_bytes() -> usize {
         .unwrap_or(10 * 1024 * 1024)
 }
 
+/// Current unix time in seconds. Matches the `ingested_at` epoch the DB stamps.
+fn now_epoch() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
 struct State {
     db: Db,
     rules: RwLock<Vec<AlertRule>>,
@@ -292,6 +300,82 @@ impl State {
             .ok();
             Ok(json!({ "forgotten": true, "deleted": deleted, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed }))
         }
+    }
+
+    /// Persist the retention policy (#59).
+    async fn set_retention_config(&self, args: Value) -> Result<Value> {
+        let cfg: slacker::models::RetentionConfig = serde_json::from_value(args)
+            .map_err(|e| anyhow!("bad retention config: {e}"))?;
+        db::set_retention_config(&self.db, &cfg).await?;
+        Ok(json!({ "ok": true, "max_age_days": cfg.max_age_days, "max_file_bytes": cfg.max_file_bytes }))
+    }
+
+    /// One retention pass (#59): age-purge old messages, then LRU-evict downloaded file blobs over
+    /// the byte cap (keeping metadata). No-op when both bounds are 0. Audited; logs what it dropped.
+    async fn retention_sweep(&self) -> Value {
+        let cfg = db::get_retention_config(&self.db).await.unwrap_or_default();
+        let mut report = json!({ "ran": true });
+
+        if cfg.max_age_days > 0 {
+            let cutoff = now_epoch() - cfg.max_age_days * 86_400;
+            if let Ok(counts) = db::purge_messages_older_than(&self.db, cutoff).await {
+                if counts.messages > 0 || counts.files > 0 {
+                    db::record_data_action(
+                        &self.db,
+                        "retention_age",
+                        "global",
+                        None,
+                        None,
+                        &format!("days={} msgs={} files={}", cfg.max_age_days, counts.messages, counts.files),
+                    )
+                    .await
+                    .ok();
+                    tracing::info!(days = cfg.max_age_days, msgs = counts.messages, files = counts.files, "retention: age purge");
+                }
+                report["age_purged"] = json!(counts);
+            }
+        }
+
+        if cfg.max_file_bytes > 0 {
+            let files = db::downloaded_files_oldest_first(&self.db).await.unwrap_or_default();
+            let mut sized = Vec::new();
+            let mut total: u64 = 0;
+            for f in files {
+                if let Ok(md) = tokio::fs::metadata(&f.local_path).await {
+                    total += md.len();
+                    sized.push((f, md.len()));
+                }
+            }
+            let cap = cfg.max_file_bytes as u64;
+            if total > cap {
+                let (mut freed, mut evicted) = (0u64, 0i64);
+                for (f, sz) in sized {
+                    if total - freed <= cap {
+                        break;
+                    }
+                    if tokio::fs::remove_file(&f.local_path).await.is_ok() {
+                        db::set_file_local_path(&self.db, &f.channel_id, &f.ts, &f.name, &f.url, "")
+                            .await
+                            .ok();
+                        freed += sz;
+                        evicted += 1;
+                    }
+                }
+                db::record_data_action(
+                    &self.db,
+                    "retention_files",
+                    "global",
+                    None,
+                    None,
+                    &format!("cap={cap} freed={freed} evicted={evicted}"),
+                )
+                .await
+                .ok();
+                tracing::info!(cap, freed, evicted, "retention: file-cap eviction");
+                report["files_evicted"] = json!({ "evicted": evicted, "bytes_freed": freed });
+            }
+        }
+        report
     }
 
     async fn is_muted_channel(&self, channel: &str) -> bool {
@@ -576,6 +660,10 @@ async fn main() -> Result<()> {
                     "forget" => st.forget(args).await,
                     // Mute / unmute (#55) — stop ingest for a thread/channel. Local.
                     "set_mute" => st.set_mute(args).await,
+                    // Retention policy (#59) — read / write / run the auto-cleanup. Local.
+                    "get_retention_config" => Ok(json!(db::get_retention_config(&st.db).await?)),
+                    "set_retention_config" => st.set_retention_config(args).await,
+                    "run_retention" => Ok(st.retention_sweep().await),
                     // File download (#35): relay fetch to the extension, then write bytes to disk.
                     "download_file" => st.download_file(args).await,
                     // Channel-wide thread sweep (#32): fire-and-forget, results stream via ingest.
@@ -615,6 +703,24 @@ async fn main() -> Result<()> {
             loop {
                 tick.tick().await;
                 st.rescrape_subscribed().await;
+            }
+        });
+    }
+
+    // Retention sweep (#59): periodic auto-cleanup. The sweep no-ops unless a policy is set, so the
+    // timer is always on; cadence via SLACKER_RETENTION_SECS (default hourly).
+    {
+        let st = state.clone();
+        let secs: u64 = std::env::var("SLACKER_RETENTION_SECS")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(3600);
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(secs.max(60)));
+            tick.tick().await; // skip the immediate first tick
+            loop {
+                tick.tick().await;
+                st.retention_sweep().await;
             }
         });
     }
@@ -744,6 +850,20 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             vec![Outbound::Ack(AckData {
                 protocol_version: PROTOCOL_VERSION,
             })]
+        }
+
+        // Governance action from the popup (#57) — same handlers MCP reaches via the control socket.
+        Inbound::DataAction(d) => {
+            let res = match d.action.as_str() {
+                "set_mute" => state.set_mute(d.args).await,
+                "set_visibility" => state.set_visibility(d.args).await,
+                "forget" => state.forget(d.args).await,
+                other => Err(anyhow!("unknown data_action: {other}")),
+            };
+            if let Err(e) = res {
+                tracing::warn!(action = %d.action, error = %e, "data_action failed");
+            }
+            vec![]
         }
 
         Inbound::Message(m) => {

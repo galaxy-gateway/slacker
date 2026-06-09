@@ -123,6 +123,40 @@ async fn thread_state_tracks_new_replies_resolved_and_seen() {
 }
 
 #[tokio::test]
+async fn retention_config_roundtrip_and_age_purge() {
+    let (_d, db) = fresh().await;
+    // Config persists.
+    let cfg = slacker::models::RetentionConfig {
+        max_age_days: 7,
+        max_file_bytes: 1024,
+    };
+    db::set_retention_config(&db, &cfg).await.unwrap();
+    let got = db::get_retention_config(&db).await.unwrap();
+    assert_eq!(got.max_age_days, 7);
+    assert_eq!(got.max_file_bytes, 1024);
+
+    // Age purge: a message ingested long ago is deleted; a fresh one survives. ingested_at defaults
+    // to now, so backdate the old row directly.
+    db::upsert_message(&db, "C1", "1.0", "a", "old", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "b", "new", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_reaction(&db, "C1", "1.0", "wave", "c", 1).await.unwrap();
+    sqlx::query("UPDATE messages SET ingested_at = 1000 WHERE ts = '1.0'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let counts = db::purge_messages_older_than(&db, 5000).await.unwrap();
+    assert_eq!(counts.messages, 1);
+    assert_eq!(counts.reactions, 1);
+    let hist = db::channel_history(&db, "C1", &db::Page::with_limit(10)).await.unwrap();
+    assert_eq!(hist.len(), 1);
+    assert_eq!(hist[0].ts, "2.0");
+}
+
+#[tokio::test]
 async fn mute_flags_loaders_and_rescrape_exclusion() {
     let (_d, db) = fresh().await;
     db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")
