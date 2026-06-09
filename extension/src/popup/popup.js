@@ -1,7 +1,6 @@
 // Popup: show connection status and manage alert rules (persisted + pushed to the daemon).
 
 const statusEl = document.getElementById("status");
-const queuedEl = document.getElementById("queued");
 const listEl = document.getElementById("rule-list");
 const form = document.getElementById("rule-form");
 const kindEl = document.getElementById("rule-kind");
@@ -133,11 +132,11 @@ function updateRailBadges() {
     const w = r.slackerWriteConfig || {};
     // Write: red dot = live (no dry-run), amber dot = enabled + dry-run, hidden = read-only.
     if (!w.enabled) setBadge(railWrite, null);
-    else if (w.dry_run === false) setBadge(railWrite, "dot danger");
-    else setBadge(railWrite, "dot warn");
-    setBadge(railRotator, r.slackerRotatorEnabled ? "on" : null, "▶");
-    setBadge(railCapture, r.slackerBackfill && r.slackerBackfill.running ? "on" : null, "▶");
-    setBadge(railAlerts, rules.length ? "count" : null, String(rules.length));
+    else if (w.dry_run === false) setBadge(railWrite, "dot is-danger");
+    else setBadge(railWrite, "dot is-warn");
+    setBadge(railRotator, r.slackerRotatorEnabled ? "is-on" : null, "▶");
+    setBadge(railCapture, r.slackerBackfill && r.slackerBackfill.running ? "is-on" : null, "▶");
+    setBadge(railAlerts, rules.length ? "is-count" : null, String(rules.length));
   });
 }
 
@@ -152,12 +151,86 @@ document.querySelectorAll(".rail button").forEach((b) =>
 );
 chrome.storage.local.get(["slackerActiveTab"], (r) => activateTab(r.slackerActiveTab || "status"));
 
+// Pipeline health grid (#73).
+const firstRunEl = document.getElementById("first-run");
+const healthEl = document.getElementById("health");
+const hExt = document.getElementById("h-ext");
+const hExtDot = document.getElementById("h-ext-dot");
+const hDaemon = document.getElementById("h-daemon");
+const hDaemonDot = document.getElementById("h-daemon-dot");
+const hIngest = document.getElementById("h-ingest");
+const hIngestDot = document.getElementById("h-ingest-dot");
+const hQueued = document.getElementById("h-queued");
+const hQueuedDot = document.getElementById("h-queued-dot");
+const hDb = document.getElementById("h-db");
+
+function fmtN(n) {
+  n = n || 0;
+  return n >= 1000 ? (n / 1000).toFixed(n >= 10000 ? 0 : 1) + "k" : String(n);
+}
+function fmtBytes(b) {
+  b = b || 0;
+  if (b >= 1e9) return (b / 1e9).toFixed(1) + "GB";
+  if (b >= 1e6) return (b / 1e6).toFixed(1) + "MB";
+  if (b >= 1e3) return (b / 1e3).toFixed(0) + "KB";
+  return b + "B";
+}
+function setDot(el, cls) {
+  el.className = "hdot" + (cls ? " " + cls : "");
+}
+function ago(sec) {
+  if (sec < 60) return sec + "s ago";
+  if (sec < 3600) return Math.round(sec / 60) + "m ago";
+  if (sec < 86400) return Math.round(sec / 3600) + "h ago";
+  return Math.round(sec / 86400) + "d ago";
+}
+
+function renderHealth(res, metrics) {
+  const connected = res.status === "connected";
+  const m = metrics || {};
+  const msgs = m.messages || 0;
+
+  // First-run takes over the whole tab when nothing has been ingested and the daemon is down.
+  const firstRun = !connected && msgs === 0;
+  firstRunEl.hidden = !firstRun;
+  healthEl.hidden = firstRun;
+  if (firstRun) return;
+
+  hExt.textContent = "connected";
+  setDot(hExtDot, "is-on");
+  hDaemon.textContent = connected ? "connected" : "offline — start with make serve";
+  setDot(hDaemonDot, connected ? "is-on" : "is-off");
+
+  // Last-ingest recency: green <60s, amber <5m (possible SW sleep), red >5m while connected.
+  const ts = m.last_ingest_ts || 0;
+  if (!ts) {
+    hIngest.textContent = "—";
+    setDot(hIngestDot, "");
+  } else {
+    const sec = Math.max(0, Math.round(Date.now() / 1000 - ts));
+    hIngest.textContent = `${ago(sec)} (${fmtN(msgs)} msgs)`;
+    setDot(hIngestDot, !connected ? "" : sec < 60 ? "is-on" : sec < 300 ? "is-warn" : "is-off");
+  }
+
+  const q = res.queued ?? 0;
+  hQueued.textContent = String(q);
+  setDot(hQueuedDot, q > 0 ? "is-warn" : "is-on");
+
+  hDb.textContent = [
+    `${fmtN(msgs)} messages`,
+    `${fmtN(m.channels)} channels`,
+    fmtBytes(m.db_bytes),
+    `${fmtN(m.alerts)} alerts`,
+    `${fmtN(m.watched)} watched`,
+  ].join(" · ");
+}
+
 function refreshStatus() {
   chrome.runtime.sendMessage({ cmd: "getStatus" }, (res) => {
     if (!res) return;
     statusEl.textContent = res.status;
     statusEl.className = "status " + res.status;
-    queuedEl.textContent = "queued: " + (res.queued ?? 0);
+    chrome.storage.local.get(["slackerMetrics"], (m) => renderHealth(res, m.slackerMetrics));
   });
   chrome.storage.local.get(
     ["slackerSelectorBroken", "slackerProtocolMismatch", "slackerUiHealth", "slackerUiHealthIgnored"],
@@ -349,6 +422,30 @@ const rEnabled = document.getElementById("r-enabled");
 const rWatchlist = document.getElementById("r-watchlist");
 const rDwell = document.getElementById("r-dwell");
 const rStatus = document.getElementById("r-status");
+const rWarn = document.getElementById("r-warn");
+const rCount = document.getElementById("r-count");
+const rCadence = document.getElementById("r-cadence");
+
+// Rotator polish (#77): warning is amber/ACTIVE only when enabled (muted info when off); show the
+// parsed channel count and a computed coverage cadence.
+function renderRotatorInfo() {
+  const n = parseWatchlist(rWatchlist.value).length;
+  const dwell = parseInt(rDwell.value, 10) || 8;
+  rCount.hidden = n === 0;
+  rCount.textContent = n + (n === 1 ? " channel" : " channels");
+  if (rEnabled.checked) {
+    rWarn.className = "warn warn-amber";
+    rWarn.textContent =
+      "⚠ ACTIVE: cycles a background Slack tab through these channels, marking them read in Slack.";
+  } else {
+    rWarn.className = "muted";
+    rWarn.textContent = "Cycling marks channels read in Slack. Off by default.";
+  }
+  rCadence.textContent =
+    n && dwell
+      ? `cycles ${n} ${n === 1 ? "channel" : "channels"} every ~${n * dwell}s · ~${Math.round(3600 / dwell)}/hr`
+      : "";
+}
 
 function parseWatchlist(text) {
   // One channel id or name per line. Ids (C…/G…/D…) keep their own name; names store as-is.
@@ -372,7 +469,13 @@ function pushRotatorConfig() {
   );
 }
 
-[rEnabled, rWatchlist, rDwell].forEach((el) => el.addEventListener("change", pushRotatorConfig));
+[rEnabled, rWatchlist, rDwell].forEach((el) => {
+  el.addEventListener("change", () => {
+    pushRotatorConfig();
+    renderRotatorInfo();
+  });
+  el.addEventListener("input", renderRotatorInfo);
+});
 
 chrome.storage.local.get(
   ["slackerRotatorEnabled", "slackerWatchlist", "slackerRotatorDwellMs"],
@@ -380,8 +483,10 @@ chrome.storage.local.get(
     rEnabled.checked = !!r.slackerRotatorEnabled;
     rWatchlist.value = (r.slackerWatchlist || []).map((s) => s.channel_id).join("\n");
     rDwell.value = (r.slackerRotatorDwellMs || 8000) / 1000;
+    renderRotatorInfo();
   }
 );
+renderRotatorInfo();
 
 // Pin the current Slack tab as the dedicated rotation tab (no focus guessing).
 const rPin = document.getElementById("r-pin");

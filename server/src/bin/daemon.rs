@@ -982,7 +982,7 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
 
         // Store metrics (#69): counts + the SQLite file size.
         Inbound::QueryStats => match db::stats(&state.db).await {
-            Ok((messages, channels, threads, watched, files, files_downloaded, alerts)) => {
+            Ok((messages, channels, threads, watched, files, files_downloaded, alerts, last_ingest_ts)) => {
                 let db_bytes = std::fs::metadata(slacker::db_path())
                     .map(|m| m.len())
                     .unwrap_or(0);
@@ -995,6 +995,7 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                     files_downloaded,
                     alerts,
                     db_bytes,
+                    last_ingest_ts,
                 })]
             }
             Err(e) => {

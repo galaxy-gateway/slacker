@@ -203,6 +203,8 @@ pub struct StatsResult {
     pub files_downloaded: i64,
     pub alerts: i64,
     pub db_bytes: u64,
+    /// Epoch seconds of the most recent message ingest, 0 if none (#73).
+    pub last_ingest_ts: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

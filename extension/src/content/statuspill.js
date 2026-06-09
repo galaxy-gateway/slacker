@@ -20,10 +20,17 @@
     ".dot{width:8px;height:8px;border-radius:50%;background:#9aa;flex:none;}" +
     ".dot.on{background:#2bac76;}.dot.off{background:#e01e5a;}.dot.warn{background:#ecb22e;}" +
     ".name{font-weight:600;flex:none;}" +
+    ".pills{display:flex;gap:6px;flex:none;}" +
+    ".pill{display:inline-flex;align-items:center;font-size:10px;font-weight:700;letter-spacing:.03em;" +
+    "padding:1px 6px;border-radius:4px;background:#ecb22e;color:#1d1c1d;flex:none;}" +
+    ".pill.rot{background:#2bac76;}" +
     ".txt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.92;}" +
     ".ico{pointer-events:auto;flex:none;cursor:pointer;opacity:.7;font-size:15px;line-height:1;" +
     "padding:2px 6px;border-radius:5px;}" +
     ".ico:hover{opacity:1;background:rgba(255,255,255,.12);}" +
+    ".warnbadge{pointer-events:auto;flex:none;cursor:pointer;color:#ecb22e;font-size:11px;font-weight:600;" +
+    "line-height:1;padding:2px 6px;border-radius:5px;}" +
+    ".warnbadge:hover{background:rgba(236,178,46,.16);}" +
     ".handle{pointer-events:auto;position:fixed;right:10px;bottom:10px;width:24px;height:24px;" +
     "border-radius:50%;background:#1d1c1d;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;" +
     "display:flex;align-items:center;justify-content:center;}" +
@@ -36,8 +43,9 @@
     '<div class="panel" id="panel"></div>' +
     '<div class="bar" id="bar">' +
     '<span class="dot" id="d"></span><span class="name">Slacker</span>' +
+    '<span class="pills" id="p"></span>' +
     '<span class="txt" id="t"></span>' +
-    '<span class="ico hidden" id="w" title="UI selector warnings — click for details">⚠</span>' +
+    '<span class="warnbadge hidden" id="w" title="UI selector warnings — open Status tab"></span>' +
     '<span class="ico" id="g" title="expand controls">⌃</span>' +
     '<span class="ico" id="x" title="hide bar">—</span></div>' +
     '<div class="handle hidden" id="h" title="Slacker"><span class="dot" id="d2"></span></div>';
@@ -51,6 +59,7 @@
   const panel = root.getElementById("panel");
   const gBtn = root.getElementById("g");
   const wBtn = root.getElementById("w");
+  const pillsEl = root.getElementById("p");
 
   // Clicking the ⚠ badge opens the controls panel on the Status tab, where the warnings live with
   // an Ignore button — they are no longer dumped into the activity line.
@@ -168,17 +177,23 @@
     const ignored = s.slackerUiHealthIgnored || {};
     const uiMiss = Object.keys(ui).filter((k) => (ui[k].count || 0) > (ignored[k] || 0));
     wBtn.classList.toggle("hidden", uiMiss.length === 0);
-    wBtn.title = uiMiss.length
-      ? "UI selector missing: " + uiMiss.join(", ") + " — click for details"
-      : "";
+    wBtn.textContent = uiMiss.length ? "⚠ " + uiMiss.length + " settings" : "";
+    wBtn.title = uiMiss.length ? "UI selector missing: " + uiMiss.join(", ") + " — open Status tab" : "";
+
+    // Running-state shows as pills (#75) so the activity line stays a clean metrics/status string.
+    pillsEl.innerHTML = "";
+    const addPill = (cls, label) => {
+      const e = document.createElement("span");
+      e.className = "pill" + (cls ? " " + cls : "");
+      e.textContent = label;
+      pillsEl.appendChild(e);
+    };
+    if (b && b.running) addPill("", "BACKFILL" + (b.scrolls ? " " + b.scrolls : ""));
+    if (s.slackerRotatorEnabled && r && r.phase && r.phase !== "done") addPill("rot", "ROTATING");
 
     let activity;
     if (broken) {
       activity = "⚠ selectors may be broken — see docs/troubleshooting.md";
-    } else if (b && b.running) {
-      activity = b.reason && b.reason.indexOf("thread") === 0 ? b.reason : b.reason || "backfilling";
-    } else if (s.slackerRotatorEnabled && r && r.phase && r.phase !== "done") {
-      activity = (r.phase + (r.name ? ": " + r.name : "")).trim();
     } else if (!connected) {
       activity = "daemon offline (ws://127.0.0.1:8765) — start it with make serve";
     } else {

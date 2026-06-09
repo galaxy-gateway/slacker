@@ -100,7 +100,7 @@ Extension → daemon: store metrics? Daemon replies `stats`. The SW requests it 
 the bottom bar displays it.
 ```json
 { "type": "query_stats" }
-{ "type": "stats", "data": { "messages": 1234, "channels": 4, "threads": 30, "watched": 3, "files": 12, "files_downloaded": 5, "alerts": 2, "db_bytes": 3400000 } }
+{ "type": "stats", "data": { "messages": 1234, "channels": 4, "threads": 30, "watched": 3, "files": 12, "files_downloaded": 5, "alerts": 2, "db_bytes": 3400000, "last_ingest_ts": 1717600001 } }
 ```
 
 ### `ping`

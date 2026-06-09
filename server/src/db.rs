@@ -896,13 +896,21 @@ pub async fn downloaded_files_oldest_first(db: &Db) -> Result<Vec<crate::models:
 
 /// Store metrics (#69): counts across the main tables. Bytes are added by the daemon (it stats the
 /// DB file). Returns (messages, channels, threads, watched, files, files_downloaded, alerts).
-pub async fn stats(db: &Db) -> Result<(i64, i64, i64, i64, i64, i64, i64)> {
+pub async fn stats(db: &Db) -> Result<(i64, i64, i64, i64, i64, i64, i64, i64)> {
     let count = |sql: &'static str| async move {
         sqlx::query_scalar::<_, i64>(sql)
             .fetch_one(db)
             .await
             .unwrap_or(0)
     };
+    // Most recent message ingest time (epoch seconds), 0 if no messages yet — drives the popup's
+    // last-ingest recency indicator (#73). MAX over an empty table is NULL, hence the Option.
+    let last_ingest = sqlx::query_scalar::<_, Option<i64>>("SELECT MAX(ingested_at) FROM messages")
+        .fetch_one(db)
+        .await
+        .ok()
+        .flatten()
+        .unwrap_or(0);
     Ok((
         count("SELECT COUNT(*) FROM messages").await,
         count("SELECT COUNT(*) FROM channels").await,
@@ -911,6 +919,7 @@ pub async fn stats(db: &Db) -> Result<(i64, i64, i64, i64, i64, i64, i64)> {
         count("SELECT COUNT(*) FROM files").await,
         count("SELECT COUNT(*) FROM files WHERE local_path <> ''").await,
         count("SELECT COUNT(*) FROM alerts").await,
+        last_ingest,
     ))
 }
 

@@ -47,16 +47,18 @@ li button.danger { color: #ff6b8a; border-color: #5a2030; }
 
 /* Rail badges (#74): glanceable per-tab state without opening the tab. */
 .rail button { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+/* State classes are namespaced is-* so they never collide with the global .warn/.danger banner
+   rules (which carry padding/border and would otherwise inflate these dots). */
 .rail .badge { font-size: 9px; line-height: 1; flex: none; }
 .rail .badge.dot { width: 7px; height: 7px; border-radius: 50%; }
-.rail .badge.on { color: #2bac76; }
-.rail .badge.dot.on { background: #2bac76; }
-.rail .badge.warn { color: #ecb22e; }
-.rail .badge.dot.warn { background: #ecb22e; }
-.rail .badge.danger { color: #e01e5a; }
-.rail .badge.dot.danger { background: #e01e5a; }
-.rail .badge.count { color: #9b9b9b; }
-.rail button.active .badge.count { color: #cfe3f5; }
+.rail .badge.is-on { color: #2bac76; }
+.rail .badge.dot.is-on { background: #2bac76; }
+.rail .badge.is-warn { color: #ecb22e; }
+.rail .badge.dot.is-warn { background: #ecb22e; }
+.rail .badge.is-danger { color: #e01e5a; }
+.rail .badge.dot.is-danger { background: #e01e5a; }
+.rail .badge.is-count { color: #9b9b9b; }
+.rail button.active .badge.is-count { color: #cfe3f5; }
 
 /* Write effective-policy strip + danger zone (#71). */
 .policy { margin: 0 0 12px; padding: 8px; border-radius: 4px; border: 1px solid #3a3a3a; background: #232323; font-size: 11px; }
@@ -73,6 +75,29 @@ li button.danger { color: #ff6b8a; border-color: #5a2030; }
 .policy.off .pdot { background: #9b9b9b; }
 .zone-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #9b9b9b; margin: 12px 0 4px; border-top: 1px solid #2c2c2c; padding-top: 8px; }
 .zone-label.danger-zone { color: #ff8aa3; border-top-color: #5a2030; }
+
+/* Count chip (#77) — e.g. validated channel count next to a field label. */
+.count-chip { font-size: 10px; color: #9b9b9b; background: #2a2a2a; border: 1px solid #3a3a3a; border-radius: 8px; padding: 0 6px; }
+
+/* Pipeline health grid (#73). */
+.health { margin-top: 8px; }
+.hgroup-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: #9b9b9b; margin: 12px 0 4px; }
+.hgroup-label:first-child { margin-top: 4px; }
+.hrow { display: flex; align-items: center; gap: 8px; padding: 3px 0; font-size: 12px; }
+.hdot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: #9b9b9b; }
+.hdot.is-on { background: #2bac76; }
+.hdot.is-warn { background: #ecb22e; }
+.hdot.is-off { background: #e01e5a; }
+.hk { color: #9b9b9b; width: 92px; flex: none; }
+.hv { color: #e6e6e6; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hdb { font-size: 11px; }
+
+/* First-run empty state (#76). */
+.getstarted { margin-top: 8px; padding: 12px; border: 1px solid #333; border-radius: 4px; background: #232323; font-size: 12px; }
+.getstarted .gs-title { font-weight: 600; margin-bottom: 8px; }
+.getstarted ol { margin: 0 0 8px; padding-left: 18px; }
+.getstarted li { display: list-item; border: 0; padding: 3px 0; font-size: 12px; }
+.getstarted code { background: #2a2a2a; padding: 1px 5px; border-radius: 3px; }
 
 /* Unified issues list (#72). */
 .issue { padding: 8px; border-radius: 4px; border: 1px solid #5a2030; background: #2a1a1f; margin-top: 8px; font-size: 11px; }

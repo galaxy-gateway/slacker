@@ -23,7 +23,24 @@
       <div class="content">
         <section data-tab="status">
           <h2>Status</h2>
-          <div class="muted" id="queued">queued: 0</div>
+          <div id="first-run" class="getstarted" hidden>
+            <div class="gs-title">Get started — daemon offline</div>
+            <ol>
+              <li>Build it: <code>make release</code></li>
+              <li>Start it: <code>make serve</code></li>
+              <li>Register with your MCP client: <code>make mcp-register</code></li>
+            </ol>
+            <div class="muted">The status dot turns green once the daemon connects.</div>
+          </div>
+          <div id="health" class="health">
+            <div class="hgroup-label">Pipeline</div>
+            <div class="hrow"><span class="hdot" id="h-ext-dot"></span><span class="hk">Extension</span><span class="hv" id="h-ext">—</span></div>
+            <div class="hrow"><span class="hdot" id="h-daemon-dot"></span><span class="hk">Daemon</span><span class="hv" id="h-daemon">—</span></div>
+            <div class="hrow"><span class="hdot" id="h-ingest-dot"></span><span class="hk">Last ingest</span><span class="hv" id="h-ingest">—</span></div>
+            <div class="hrow"><span class="hdot" id="h-queued-dot"></span><span class="hk">Queued</span><span class="hv" id="h-queued">0</span></div>
+            <div class="hgroup-label">DB</div>
+            <div class="hdb muted" id="h-db">—</div>
+          </div>
           <div id="issues"></div>
           <button id="issues-dismiss-all" class="warn-dismiss" type="button" hidden>Ignore all for session</button>
         </section>
@@ -48,16 +65,14 @@
         <section data-tab="rotator" hidden>
           <h2>Channel rotator <span class="danger">⚠</span></h2>
           <label class="ck"><input type="checkbox" id="r-enabled" /> Auto-cycle watch-list (off = idle)</label>
-          <div class="warn">
-            ⚠ Cycling navigates a background Slack tab through these channels, which marks them read in
-            Slack. Off by default.
-          </div>
-          <label class="fld">Watch-list (channel ids or names, one per line)
+          <div class="warn" id="r-warn"></div>
+          <label class="fld">Watch-list (channel ids or names, one per line) <span id="r-count" class="count-chip" hidden></span>
             <textarea id="r-watchlist" rows="3" placeholder="C012ABC&#10;general"></textarea>
           </label>
           <label class="fld">Dwell per channel (seconds)
             <input type="number" id="r-dwell" min="2" value="8" />
           </label>
+          <div class="muted" id="r-cadence"></div>
           <div class="row">
             <button id="r-pin">Pin this tab for rotation</button>
             <button id="r-unpin" hidden>Unpin</button>
