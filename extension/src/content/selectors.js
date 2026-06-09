@@ -61,9 +61,11 @@ const SLACKER_SELECTORS = {
   // Channel header — used to derive the current channel name/id.
   channelHeaderName: '[data-qa="channel_name"], .p-view_header__channel_title',
 
-  // Org-wide search (#48) — drive Slack's own search box + scrape results. Best-effort; verify live.
+  // Org-wide search (#48) — drive Slack's own search + scrape results. Best-effort; verify live.
+  // The top-nav search is a BUTTON that opens a search modal; click it, then type in the modal input.
+  searchTrigger: '[data-qa="top_nav_search"], button.p-top_nav__search',
   searchInput:
-    '[data-qa="search_input"], [data-qa="top_nav_search"] input, [data-qa="jumper-input"], input[aria-label*="Search" i], input[data-qa="search-input"]',
+    '.c-search_modal input, [data-qa="search_input"], [data-qa="jumper-input"], .p-search_autocomplete__input input, input[aria-label*="Search" i], input[data-qa="search-input"]',
   // A result row in the search view. Distinct DOM from channel messages; reuses the message helpers
   // best-effort for sender/text/permalink.
   searchResultRow:

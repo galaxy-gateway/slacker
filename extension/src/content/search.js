@@ -26,15 +26,27 @@
 
   async function run(query, limit) {
     limit = limit || 20;
-    const input = document.querySelector(S.searchInput);
+    // The top-nav search is a button that opens a modal — click it, then find the modal's input.
+    let input = document.querySelector(S.searchInput);
+    if (!input) {
+      const trigger = document.querySelector(S.searchTrigger);
+      if (!trigger) {
+        if (H) H.miss("search", S.searchTrigger);
+        throw new Error("search button not found (selector stale — see selectors.js)");
+      }
+      trigger.click();
+      for (let i = 0; i < 20 && !input; i++) {
+        await sleep(150);
+        input = document.querySelector(S.searchInput);
+      }
+    }
     if (!input) {
       if (H) H.miss("search", S.searchInput);
-      throw new Error("search input not found (selector stale — see selectors.js)");
+      throw new Error("search input not found after opening search (selector stale)");
     }
     if (H) H.ok("search");
 
     input.focus();
-    input.click();
     await sleep(150);
     // Set the value through the native setter so Slack's React input registers it.
     const setter = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, "value");
