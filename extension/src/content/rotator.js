@@ -145,16 +145,27 @@
 
   // Slack may open a channel at the unread marker rather than the bottom, leaving the newest
   // messages unrendered. Jump to the bottom so the latest mount and scraper.js ingests them.
+  // Returns a short diagnostic string (reported to the pill + console) so we can see what happened
+  // in the background tab — where the scroller may resolve differently than in a focused tab.
   async function scrollToBottom() {
-    for (let i = 0; i < 6; i++) {
+    let info = "no scroller";
+    for (let i = 0; i < 8; i++) {
       const sc = messageScroller();
       if (!sc) {
         await sleep(300);
         continue;
       }
-      sc.scrollTop = sc.scrollHeight;
+      sc.scrollTop = sc.scrollHeight; // jump to bottom; Slack lazy-loads, so repeat
       await sleep(300);
+      info = "sh=" + sc.scrollHeight + " ch=" + sc.clientHeight + " top=" + Math.round(sc.scrollTop);
+      if (sc.scrollTop + sc.clientHeight >= sc.scrollHeight - 4) break; // settled at bottom
     }
+    try {
+      console.log("Slacker rotator scrollToBottom:", info);
+    } catch (e) {
+      /* ignore */
+    }
+    return info;
   }
 
   // One stop: navigate, pull the newest window into the DOM, dwell so scraper.js ingests it.
@@ -167,8 +178,8 @@
         return;
       }
       report(stop, "loading");
-      await scrollToBottom();
-      report(stop, "dwelling");
+      const info = await scrollToBottom();
+      report(stop, "dwelling (" + info + ")");
       await sleep(dwellMs || 8000);
     } catch (e) {
       report(stop, "error — " + (e && e.message ? e.message : e));
