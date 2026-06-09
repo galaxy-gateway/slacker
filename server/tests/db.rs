@@ -123,6 +123,33 @@ async fn thread_state_tracks_new_replies_resolved_and_seen() {
 }
 
 #[tokio::test]
+async fn mute_flags_loaders_and_rescrape_exclusion() {
+    let (_d, db) = fresh().await;
+    db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")
+        .await
+        .unwrap();
+    db::refresh_thread(&db, "C1", "1.0").await.unwrap();
+    db::set_thread_subscribed(&db, "C1", "1.0", true).await.unwrap();
+    assert_eq!(db::subscribed_threads(&db).await.unwrap().len(), 1);
+
+    // Muting drops it from the re-scrape work-list and shows in the loader.
+    db::set_thread_muted(&db, "C1", "1.0", true).await.unwrap();
+    assert_eq!(db::subscribed_threads(&db).await.unwrap().len(), 0);
+    assert_eq!(
+        db::load_muted_threads(&db).await.unwrap(),
+        vec![("C1".to_string(), "1.0".to_string())]
+    );
+
+    db::set_channel_muted(&db, "C9", true).await.unwrap();
+    assert!(db::load_muted_channels(&db).await.unwrap().contains(&"C9".to_string()));
+
+    // Reversible.
+    db::set_thread_muted(&db, "C1", "1.0", false).await.unwrap();
+    assert!(db::load_muted_threads(&db).await.unwrap().is_empty());
+    assert_eq!(db::subscribed_threads(&db).await.unwrap().len(), 1);
+}
+
+#[tokio::test]
 async fn purge_thread_deletes_rows_and_dry_run_counts() {
     let (_d, db) = fresh().await;
     db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")

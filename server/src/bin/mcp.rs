@@ -385,6 +385,52 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
         },
         {
+            "name": "mute_thread",
+            "description": "Mute a thread (#55): stop ingesting its future replies so it stops growing the store. Existing rows are kept (use forget_thread to delete). Reversible with unmute_thread. Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "thread_ts": { "type": "string", "description": "thread root ts" }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "unmute_thread",
+            "description": "Undo mute_thread (#55): resume ingesting a thread's replies.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string" },
+                    "thread_ts": { "type": "string" }
+                },
+                "required": ["channel", "thread_ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "mute_channel",
+            "description": "Mute a channel (#55): stop ingesting ALL of its new messages/threads/reactions. Existing rows kept. Reversible with unmute_channel. Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "channel": { "type": "string", "description": "channel id or name" } },
+                "required": ["channel"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "unmute_channel",
+            "description": "Undo mute_channel (#55): resume ingesting a channel.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "channel": { "type": "string" } },
+                "required": ["channel"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
             "name": "forget_thread",
             "description": "Hard-delete a thread's messages, replies, reactions, and files from the local store, and unlink any downloaded file blobs (#56). IRREVERSIBLE. Pass dry_run true to preview row counts + bytes freed without deleting. Local only — does not touch Slack.",
             "inputSchema": {
@@ -724,6 +770,28 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             control::call(
                 "scrape_thread",
                 json!({ "channel_id": id, "thread_ts": thread_ts }),
+            )
+            .await
+        }
+
+        // Mute / unmute (#55). Local governance — relay set_mute to the daemon (sole writer).
+        "mute_thread" | "unmute_thread" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let thread_ts = s("thread_ts").ok_or_else(|| anyhow::anyhow!("thread_ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "set_mute",
+                json!({ "scope": "thread", "channel_id": id, "id": thread_ts, "muted": name == "mute_thread" }),
+            )
+            .await
+        }
+
+        "mute_channel" | "unmute_channel" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "set_mute",
+                json!({ "scope": "channel", "channel_id": id, "muted": name == "mute_channel" }),
             )
             .await
         }

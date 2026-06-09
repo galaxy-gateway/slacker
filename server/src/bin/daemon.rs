@@ -1,7 +1,7 @@
 //! slacker-daemon — always-on WebSocket server. Ingests scraped Slack data from the Chrome
 //! extension, persists to SQLite, runs the alert engine, and pushes alerts back to the extension.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -61,6 +61,10 @@ struct State {
     /// In-flight relayed commands awaiting a `command_result`, keyed by command id.
     pending: Mutex<HashMap<u64, oneshot::Sender<CommandResult>>>,
     next_id: AtomicU64,
+    /// Muted channels and threads (#55) — checked on the hot ingest path, so cached in memory and
+    /// kept in sync with the DB on every mute change. Thread key is (channel_id, root_ts).
+    muted_channels: RwLock<HashSet<String>>,
+    muted_threads: RwLock<HashSet<(String, String)>>,
 }
 
 impl State {
@@ -290,6 +294,66 @@ impl State {
         }
     }
 
+    async fn is_muted_channel(&self, channel: &str) -> bool {
+        self.muted_channels.read().await.contains(channel)
+    }
+
+    async fn is_muted_thread(&self, channel: &str, root: &str) -> bool {
+        self.muted_threads
+            .read()
+            .await
+            .contains(&(channel.to_string(), root.to_string()))
+    }
+
+    /// Mute / unmute a thread or channel (#55). Persists, updates the in-memory ingest filter, and
+    /// audits. Existing rows are kept — mute only stops *future* ingest.
+    async fn set_mute(&self, args: Value) -> Result<Value> {
+        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("thread");
+        let channel = args
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("set_mute requires channel_id"))?;
+        let muted = args.get("muted").and_then(|v| v.as_bool()).unwrap_or(true);
+        match scope {
+            "channel" => {
+                db::set_channel_muted(&self.db, channel, muted).await?;
+                let mut set = self.muted_channels.write().await;
+                if muted {
+                    set.insert(channel.to_string());
+                } else {
+                    set.remove(channel);
+                }
+            }
+            "thread" => {
+                let id = args
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| anyhow!("set_mute requires id (thread root ts) for thread scope"))?;
+                db::set_thread_muted(&self.db, channel, id, muted).await?;
+                let mut set = self.muted_threads.write().await;
+                let key = (channel.to_string(), id.to_string());
+                if muted {
+                    set.insert(key);
+                } else {
+                    set.remove(&key);
+                }
+            }
+            _ => return Err(anyhow!("set_mute scope must be channel | thread")),
+        }
+        let target = args.get("id").and_then(|v| v.as_str());
+        db::record_data_action(
+            &self.db,
+            if muted { "mute" } else { "unmute" },
+            scope,
+            Some(channel),
+            target,
+            "",
+        )
+        .await
+        .ok();
+        Ok(json!({ "ok": true, "scope": scope, "muted": muted }))
+    }
+
     /// Soft-exclude / re-include a thread (#54). Local governance — never touches Slack, so it does
     /// not go through the write-gate; it is audited in `data_actions`. The daemon stays sole writer.
     async fn set_visibility(&self, args: Value) -> Result<Value> {
@@ -473,12 +537,24 @@ async fn main() -> Result<()> {
     tracing::info!(db = %path.display(), "opening database");
     let db = db::open(&path).await?;
     let rules = db::load_rules(&db).await.unwrap_or_default();
+    let muted_channels: HashSet<String> = db::load_muted_channels(&db)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
+    let muted_threads: HashSet<(String, String)> = db::load_muted_threads(&db)
+        .await
+        .unwrap_or_default()
+        .into_iter()
+        .collect();
     let state = Arc::new(State {
         db,
         rules: RwLock::new(rules),
         ext_tx: Mutex::new(None),
         pending: Mutex::new(HashMap::new()),
         next_id: AtomicU64::new(1),
+        muted_channels: RwLock::new(muted_channels),
+        muted_threads: RwLock::new(muted_threads),
     });
 
     // Control socket (#10): let slacker-mcp trigger relayed commands.
@@ -498,6 +574,8 @@ async fn main() -> Result<()> {
                     "set_visibility" => st.set_visibility(args).await,
                     // Hard purge (#56) — delete rows + unlink blobs, or files-only. Local.
                     "forget" => st.forget(args).await,
+                    // Mute / unmute (#55) — stop ingest for a thread/channel. Local.
+                    "set_mute" => st.set_mute(args).await,
                     // File download (#35): relay fetch to the extension, then write bytes to disk.
                     "download_file" => st.download_file(args).await,
                     // Channel-wide thread sweep (#32): fire-and-forget, results stream via ingest.
@@ -669,6 +747,15 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
         }
 
         Inbound::Message(m) => {
+            // Mute (#55): drop a muted channel's messages, or a muted thread's replies, before storing.
+            if state.is_muted_channel(&m.channel_id).await {
+                return vec![];
+            }
+            if let Some(root) = m.thread_ts.as_deref() {
+                if state.is_muted_thread(&m.channel_id, root).await {
+                    return vec![];
+                }
+            }
             db::upsert_channel(&state.db, &m.channel_id, &m.channel_name, "")
                 .await
                 .ok();
@@ -728,6 +815,12 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
         }
 
         Inbound::Thread(t) => {
+            // Mute (#55): skip the whole frame for a muted channel or muted thread.
+            if state.is_muted_channel(&t.channel_id).await
+                || state.is_muted_thread(&t.channel_id, &t.thread_ts).await
+            {
+                return vec![];
+            }
             db::upsert_channel(&state.db, &t.channel_id, &t.channel_name, "")
                 .await
                 .ok();
@@ -781,6 +874,9 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
         }
 
         Inbound::Reaction(r) => {
+            if state.is_muted_channel(&r.channel_id).await {
+                return vec![];
+            }
             db::upsert_reaction(&state.db, &r.channel_id, &r.ts, &r.emoji, &r.user, r.count)
                 .await
                 .ok();

@@ -67,6 +67,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0006_files.sql"),
         include_str!("../migrations/0007_file_local.sql"),
         include_str!("../migrations/0008_governance.sql"),
+        include_str!("../migrations/0009_mute.sql"),
     ] {
         // Strip `--` line comments before splitting on ';' — otherwise a semicolon inside a comment
         // (e.g. "additive column; the loader …") splits a statement mid-way. None of our migrations
@@ -615,6 +616,50 @@ pub async fn set_thread_excluded(
     Ok(())
 }
 
+/// Mute / unmute a thread (#55): future replies stop being ingested. Upserts a registry row.
+pub async fn set_thread_muted(db: &Db, channel_id: &str, root_ts: &str, muted: bool) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO threads (channel_id, root_ts, muted)
+         VALUES (?1, ?2, ?3)
+         ON CONFLICT(channel_id, root_ts) DO UPDATE SET muted = ?3",
+    )
+    .bind(channel_id)
+    .bind(root_ts)
+    .bind(muted)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Mute / unmute a channel (#55): nothing from it is ingested while muted.
+pub async fn set_channel_muted(db: &Db, channel_id: &str, muted: bool) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO channels (id, muted) VALUES (?1, ?2)
+         ON CONFLICT(id) DO UPDATE SET muted = ?2",
+    )
+    .bind(channel_id)
+    .bind(muted)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Muted channel ids (#55), for the daemon's in-memory ingest filter.
+pub async fn load_muted_channels(db: &Db) -> Result<Vec<String>> {
+    Ok(sqlx::query_scalar("SELECT id FROM channels WHERE muted = 1")
+        .fetch_all(db)
+        .await?)
+}
+
+/// Muted threads as (channel_id, root_ts) (#55), for the in-memory ingest filter.
+pub async fn load_muted_threads(db: &Db) -> Result<Vec<(String, String)>> {
+    Ok(
+        sqlx::query_as("SELECT channel_id, root_ts FROM threads WHERE muted = 1")
+            .fetch_all(db)
+            .await?,
+    )
+}
+
 /// Audit a local data-governance action (#53): exclude / mute / purge. Never touches Slack.
 pub async fn record_data_action(
     db: &Db,
@@ -783,7 +828,7 @@ pub async fn subscribed_threads(db: &Db) -> Result<Vec<crate::models::Thread>> {
         "SELECT channel_id, root_ts, reply_count, last_ts, participants, root_text,
                 subscribed, first_seen, last_updated
          FROM threads
-         WHERE subscribed = 1
+         WHERE subscribed = 1 AND muted = 0
          ORDER BY last_ts DESC",
     )
     .fetch_all(db)

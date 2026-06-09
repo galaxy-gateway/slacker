@@ -102,8 +102,13 @@ the same relay.
   writes). Soft exclude (#54): an `excluded` flag on `threads` hides a thread from default MCP reads
   (`list_threads`/`thread_states` filter `excluded = 0` unless `include_excluded`) without deleting
   anything — reversible via the `exclude_thread`/`include_thread` tools, which relay
-  `set_visibility` through the control socket. Mute (#55, stop ingest), hard purge (#56, delete rows
-  + unlink blobs), and retention (#59) build on the same audited, daemon-only path.
+  `set_visibility` through the control socket. Mute (#55): `muted` flags on `threads`/`channels`,
+  cached in the daemon as in-memory sets and checked on the hot ingest path — `process` drops a
+  muted target's frames before storing and the re-scrape sweep skips muted threads, so they stop
+  growing the store (existing rows kept). Hard purge (#56): the `forget` action deletes a scope's
+  rows (message/thread/channel) and unlinks file blobs, or with `files_only` clears just the blobs +
+  `local_path` keeping re-downloadable metadata; `dry_run` previews counts + bytes. Retention (#59)
+  reuses the purge path.
 
 ## Components & contracts
 
