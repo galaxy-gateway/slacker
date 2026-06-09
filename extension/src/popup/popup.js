@@ -12,6 +12,17 @@ let rules = [];
 const warnSelectors = document.getElementById("warn-selectors");
 const warnProtocol = document.getElementById("warn-protocol");
 
+// Vertical-tab navigation (#68): show one mode's section at a time; remember the last tab.
+function activateTab(tab) {
+  document.querySelectorAll("section[data-tab]").forEach((s) => (s.hidden = s.dataset.tab !== tab));
+  document.querySelectorAll(".rail button").forEach((b) => b.classList.toggle("active", b.dataset.tab === tab));
+  chrome.storage.local.set({ slackerActiveTab: tab });
+}
+document.querySelectorAll(".rail button").forEach((b) =>
+  b.addEventListener("click", () => activateTab(b.dataset.tab))
+);
+chrome.storage.local.get(["slackerActiveTab"], (r) => activateTab(r.slackerActiveTab || "status"));
+
 function refreshStatus() {
   chrome.runtime.sendMessage({ cmd: "getStatus" }, (res) => {
     if (!res) return;

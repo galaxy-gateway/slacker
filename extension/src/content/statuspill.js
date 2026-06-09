@@ -13,31 +13,32 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML =
     "<style>" +
-    ".bar{pointer-events:auto;box-sizing:border-box;width:100%;" +
+    ".bar{pointer-events:auto;box-sizing:border-box;position:fixed;left:0;right:0;bottom:0;z-index:2;" +
     "font:12px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:#1d1c1d;" +
-    "color:#fff;padding:5px 14px;display:flex;align-items:center;gap:8px;" +
-    "box-shadow:0 -1px 6px rgba(0,0,0,.3);opacity:.96;}" +
+    "color:#fff;padding:5px 14px;display:flex;align-items:center;gap:10px;" +
+    "box-shadow:0 -1px 6px rgba(0,0,0,.3);}" +
     ".dot{width:8px;height:8px;border-radius:50%;background:#9aa;flex:none;}" +
     ".dot.on{background:#2bac76;}.dot.off{background:#e01e5a;}.dot.warn{background:#ecb22e;}" +
     ".name{font-weight:600;flex:none;}" +
     ".txt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.92;}" +
-    ".x{pointer-events:auto;flex:none;cursor:pointer;opacity:.6;padding:0 4px;}" +
-    ".x:hover{opacity:1;}" +
-    ".handle{pointer-events:auto;position:fixed;left:10px;bottom:10px;width:22px;height:22px;" +
+    ".ico{pointer-events:auto;flex:none;cursor:pointer;opacity:.7;font-size:15px;line-height:1;" +
+    "padding:2px 6px;border-radius:5px;}" +
+    ".ico:hover{opacity:1;background:rgba(255,255,255,.12);}" +
+    ".handle{pointer-events:auto;position:fixed;right:10px;bottom:10px;width:24px;height:24px;" +
     "border-radius:50%;background:#1d1c1d;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;" +
     "display:flex;align-items:center;justify-content:center;}" +
-    ".panel{pointer-events:auto;position:fixed;left:12px;bottom:34px;width:360px;height:min(72vh,540px);" +
-    "background:#fff;border:1px solid #cfcfcf;border-radius:8px 8px 0 0;overflow:hidden;" +
-    "box-shadow:0 6px 24px rgba(0,0,0,.32);}" +
+    ".panel{pointer-events:auto;position:fixed;left:0;right:0;bottom:0;height:0;z-index:1;" +
+    "box-sizing:border-box;background:#fff;border-top:1px solid #cfcfcf;overflow:hidden;" +
+    "transition:height .2s ease;box-shadow:0 -2px 12px rgba(0,0,0,.18);}" +
     ".panel iframe{width:100%;height:100%;border:0;display:block;}" +
     ".hidden{display:none;}" +
     "</style>" +
-    '<div class="panel hidden" id="panel"></div>' +
+    '<div class="panel" id="panel"></div>' +
     '<div class="bar" id="bar">' +
     '<span class="dot" id="d"></span><span class="name">Slacker</span>' +
     '<span class="txt" id="t"></span>' +
-    '<span class="x" id="g" title="controls">⚙</span>' +
-    '<span class="x" id="x" title="minimize">▾</span></div>' +
+    '<span class="ico" id="g" title="expand controls">⌃</span>' +
+    '<span class="ico" id="x" title="hide bar">—</span></div>' +
     '<div class="handle hidden" id="h" title="Slacker"><span class="dot" id="d2"></span></div>';
   (document.body || document.documentElement).appendChild(host);
 
@@ -47,20 +48,24 @@
   const dot2 = root.getElementById("d2");
   const txt = root.getElementById("t");
   const panel = root.getElementById("panel");
+  const gBtn = root.getElementById("g");
 
   // Controls panel (#68): the popup, embedded as an iframe, expanded from the bar. Lazily created.
-  root.getElementById("g").addEventListener("click", () => {
+  gBtn.addEventListener("click", () => {
     chrome.storage.local.get(["slackerPanelOpen"], (r) =>
       chrome.storage.local.set({ slackerPanelOpen: !r.slackerPanelOpen })
     );
   });
+  let minimized = false;
+  let panelOpen = false;
   function renderPanel(open) {
-    panel.classList.toggle("hidden", !open);
+    panelOpen = open;
     if (open && !panel.firstChild) {
       const frame = document.createElement("iframe");
       frame.src = chrome.runtime.getURL("src/popup/popup.html");
       panel.appendChild(frame);
     }
+    layout();
   }
 
   // Reserve space so the bar never overlays content: shrink Slack's app root to 100vh minus the bar
@@ -82,20 +87,31 @@
       : "";
   }
 
+  // Reserve bar + (open) panel height so both expand UPWARD — Slack shrinks instead of being
+  // overlaid. The panel sits directly above the bar and takes ~46% of the viewport.
+  function layout() {
+    const barH = minimized ? 0 : Math.ceil(bar.getBoundingClientRect().height) || 26;
+    const panelH = panelOpen ? Math.round(window.innerHeight * 0.46) : 0;
+    // The panel sits behind the bar at bottom:0 and grows upward; pad its bottom by the bar height
+    // so the iframe content clears the bar. Reserve the larger of bar/panel (panel covers the bar).
+    panel.style.height = panelH + "px";
+    panel.style.paddingBottom = barH + "px";
+    applyReserve(minimized ? 0 : panelOpen ? panelH : barH);
+    gBtn.textContent = panelOpen ? "⌄" : "⌃";
+    gBtn.title = panelOpen ? "collapse controls" : "expand controls";
+  }
+
   function setMinimized(min) {
+    minimized = min;
     bar.classList.toggle("hidden", min);
     handle.classList.toggle("hidden", !min);
-    // Measure after layout so a wrapped (taller) bar still reserves the right amount.
-    applyReserve(min ? 0 : Math.ceil(bar.getBoundingClientRect().height) || 26);
+    layout();
   }
-  // Keep the reserved space in sync with the bar's actual height (wrapping, window resize).
+  // Keep the reserved space in sync with the bar's height and the window size.
   if (window.ResizeObserver) {
-    new ResizeObserver(() => {
-      if (!bar.classList.contains("hidden")) {
-        applyReserve(Math.ceil(bar.getBoundingClientRect().height) || 26);
-      }
-    }).observe(bar);
+    new ResizeObserver(() => layout()).observe(bar);
   }
+  window.addEventListener("resize", layout);
 
   root.getElementById("x").addEventListener("click", () => {
     chrome.storage.local.set({ slackerPillMinimized: true });
