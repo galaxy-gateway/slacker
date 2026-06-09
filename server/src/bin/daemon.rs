@@ -302,6 +302,22 @@ impl State {
             Ok(json!({ "purged_files": true, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed, "metadata_kept": kept }))
         } else {
             let deleted = db::purge_rows(&self.db, scope, channel, id).await?;
+            // Tombstone-mute the scope so the live scraper does not immediately re-ingest what was
+            // just deleted (exclude only hides reads — it does not stop ingest). Unmute to re-collect.
+            match scope {
+                "thread" => {
+                    db::set_thread_muted(&self.db, channel, id, true).await.ok();
+                    self.muted_threads
+                        .write()
+                        .await
+                        .insert((channel.to_string(), id.to_string()));
+                }
+                "channel" => {
+                    db::set_channel_muted(&self.db, channel, true).await.ok();
+                    self.muted_channels.write().await.insert(channel.to_string());
+                }
+                _ => {}
+            }
             db::record_data_action(
                 &self.db,
                 "forget",
@@ -312,7 +328,7 @@ impl State {
             )
             .await
             .ok();
-            Ok(json!({ "forgotten": true, "deleted": deleted, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed }))
+            Ok(json!({ "forgotten": true, "muted": scope != "message", "deleted": deleted, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed }))
         }
     }
 

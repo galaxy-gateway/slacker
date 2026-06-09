@@ -957,11 +957,12 @@ pub async fn thread_states(
     limit: i64,
     include_excluded: bool,
 ) -> Result<Vec<crate::models::ThreadState>> {
-    // Soft-excluded threads (#54) are hidden by default.
+    // Soft-excluded threads (#54) are hidden by default; muted threads (#55, incl. forget
+    // tombstones) are not being collected, so they are hidden from the thread list too.
     let excluded_filter = if include_excluded {
-        ""
+        "AND t.muted = 0"
     } else {
-        "AND t.excluded = 0"
+        "AND t.excluded = 0 AND t.muted = 0"
     };
     let sql = format!(
         "SELECT t.root_ts, t.reply_count, t.last_ts, t.participants, t.root_text, t.subscribed,

@@ -459,7 +459,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "forget_thread",
-            "description": "Hard-delete a thread's messages, replies, reactions, and files from the local store, and unlink any downloaded file blobs (#56). IRREVERSIBLE. Pass dry_run true to preview row counts + bytes freed without deleting. Local only — does not touch Slack.",
+            "description": "Hard-delete a thread's messages, replies, reactions, and files from the local store, and unlink any downloaded file blobs (#56). IRREVERSIBLE. Also mutes the thread (tombstone) so the live scraper does not immediately re-save it while you are viewing it — unwatch/unmute to re-collect. Pass dry_run true to preview without deleting. Local only — does not touch Slack.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
