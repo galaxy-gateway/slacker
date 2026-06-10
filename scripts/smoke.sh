@@ -18,7 +18,13 @@ rm -f "$DB" "$DB-wal" "$DB-shm" 2>/dev/null || true
 SLACKER_DB="$DB" SLACKER_WS_ADDR="$ADDR" "$DAEMON" >/tmp/slacker-smoke.log 2>&1 &
 DPID=$!
 trap 'kill $DPID 2>/dev/null || true; rm -f "$DB" "$DB-wal" "$DB-shm"' EXIT
-sleep 1
+# Wait until the daemon actually listens — startup (DB open + migrations) can exceed a fixed
+# sleep, and a too-early client connect is refused and fails the whole run.
+PORT="${ADDR##*:}"
+for _ in $(seq 1 40); do
+  if (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null; then exec 3>&- 3<&-; break; fi
+  sleep 0.25
+done
 
 node - "$ADDR" <<'JS'
 const addr = process.argv[2];
@@ -36,6 +42,8 @@ ws.onopen = async () => {
   send('thread', { channel_id: 'C123', channel_name: 'general', thread_ts: '1717600010.004', source: 'threads_page', replies: [{ ts: '1717600010.004', user: 'dave', text: 'root msg', reactions: [] }, { ts: '1717600011.005', user: 'erin', text: 'a reply', reactions: [] }] });
 };
 let alerts = 0;
+ws.onerror = e => console.error('WS ERROR:', (e && e.message) || e.type);
+ws.onclose = e => console.error('WS CLOSE:', e.code, e.reason || '');
 ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'alert') { alerts++; console.log('ALERT:', m.data.summary); } };
 setTimeout(() => { console.log('alerts:', alerts); ws.close(); process.exit(alerts >= 2 ? 0 : 1); }, 1200);
 JS

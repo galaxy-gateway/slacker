@@ -150,17 +150,57 @@ async function downloadFileBytes({ url, max_bytes }) {
   };
 }
 
-function forwardToSlackTab(action, args) {
+// Send one command to one tab. Rejects with err.unreachable = true when the tab has no listener
+// (stale content script / non-client slack.com page) so the caller can fall through to another
+// tab; a real handler error from a live tab is final.
+function trySendCommand(tabId, action, args) {
   return new Promise((resolve, reject) => {
-    chrome.tabs.query({ url: ["https://app.slack.com/*", "https://*.slack.com/*"] }, (tabs) => {
-      if (!tabs || !tabs.length) return reject(new Error("no Slack tab open"));
-      chrome.tabs.sendMessage(tabs[0].id, { cmd: "command", action, args }, (resp) => {
-        if (chrome.runtime.lastError) return reject(new Error(chrome.runtime.lastError.message));
-        if (resp && resp.ok) resolve(resp.data);
-        else reject(new Error((resp && resp.error) || "command not handled by content script"));
-      });
+    chrome.tabs.sendMessage(tabId, { cmd: "command", action, args }, (resp) => {
+      if (chrome.runtime.lastError) {
+        const e = new Error(chrome.runtime.lastError.message);
+        e.unreachable = true;
+        return reject(e);
+      }
+      if (resp && resp.ok) resolve(resp.data);
+      else reject(new Error((resp && resp.error) || "command not handled by content script"));
     });
   });
+}
+
+// Candidate tabs for a relayed command, best first (#100). tabs.query returns creation order, not
+// focus order — with a second Slack window, tabs[0] is often the wrong one. Rank: the user-pinned
+// rotator tab first (designated driver, safe to steer), then real client pages over other
+// *.slack.com pages, then visible (active-in-window) tabs over hidden ones — Slack only renders
+// visible tabs, so scrapes on a hidden tab return stale or empty DOM.
+async function orderedSlackTabs() {
+  const tabs = await querySlackTabs();
+  const { slackerRotatorPinnedTabId } = await getLocal(["slackerRotatorPinnedTabId"]);
+  const score = (t) =>
+    (t.id === slackerRotatorPinnedTabId ? 0 : 4) +
+    (/^https:\/\/app\.slack\.com\/client\//.test(t.url || "") ? 0 : 2) +
+    (t.active ? 0 : 1);
+  return tabs.sort((a, b) => score(a) - score(b));
+}
+
+// Forward a daemon command to the best reachable Slack tab (#100). Tries candidates in rank order
+// and skips only UNREACHABLE tabs (no content-script listener) — a handler error from a live tab
+// is returned as-is and never retried on another tab, so write actions cannot double-fire.
+async function forwardToSlackTab(action, args) {
+  const tabs = await orderedSlackTabs();
+  if (!tabs.length) throw new Error("no Slack tab open");
+  let lastErr = null;
+  for (const t of tabs) {
+    try {
+      return await trySendCommand(t.id, action, args);
+    } catch (e) {
+      if (!e.unreachable) throw e;
+      lastErr = e;
+    }
+  }
+  throw new Error(
+    "no reachable Slack tab (reload the Slack tab(s) so the content scripts load): " +
+      (lastErr ? lastErr.message : "")
+  );
 }
 
 function scheduleReconnect() {

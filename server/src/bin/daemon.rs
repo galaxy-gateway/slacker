@@ -80,6 +80,25 @@ struct State {
 }
 
 impl State {
+    /// The extension's outbound sender, waiting briefly for it to (re)connect (#100). Chrome kills
+    /// the MV3 service worker after ~30s idle and the keepalive alarm revives it within ~25s, so a
+    /// command can land in the dead gap; without a grace period that race surfaces as an instant
+    /// `no Slack tab connected` even though the socket is back seconds later.
+    async fn ext_sender(&self) -> Result<mpsc::UnboundedSender<Outbound>> {
+        const GRACE: Duration = Duration::from_secs(5);
+        const POLL: Duration = Duration::from_millis(250);
+        let deadline = tokio::time::Instant::now() + GRACE;
+        loop {
+            if let Some(tx) = self.ext_tx.lock().await.clone() {
+                return Ok(tx);
+            }
+            if tokio::time::Instant::now() >= deadline {
+                return Err(anyhow!("no Slack tab connected (open app.slack.com)"));
+            }
+            tokio::time::sleep(POLL).await;
+        }
+    }
+
     /// Relay an action to the connected extension and await its result (#9). Errors if no
     /// extension is connected or the command times out.
     async fn dispatch_command(
@@ -99,12 +118,7 @@ impl State {
         args: serde_json::Value,
         budget: Duration,
     ) -> Result<serde_json::Value> {
-        let tx = self
-            .ext_tx
-            .lock()
-            .await
-            .clone()
-            .ok_or_else(|| anyhow!("no Slack tab connected (open app.slack.com)"))?;
+        let tx = self.ext_sender().await?;
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (otx, orx) = oneshot::channel();
         self.pending.lock().await.insert(id, otx);
@@ -230,12 +244,7 @@ impl State {
     /// whole channel and opens every thread — far longer than the relay timeout — so we fire the
     /// command and return; scraped THREAD frames flow back through normal ingest as they happen.
     async fn scrape_channel_threads(&self, args: Value) -> Result<Value> {
-        let tx = self
-            .ext_tx
-            .lock()
-            .await
-            .clone()
-            .ok_or_else(|| anyhow!("no Slack tab connected (open app.slack.com)"))?;
+        let tx = self.ext_sender().await?;
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         tx.send(Outbound::Command(Command {
             id,
@@ -254,12 +263,7 @@ impl State {
     /// replies in place — far longer than the relay timeout, so fire-and-forget like
     /// scrape_channel_threads. Ingested frames carry source=threads_page and get auto-subscribed.
     async fn scrape_threads_page(&self, args: Value) -> Result<Value> {
-        let tx = self
-            .ext_tx
-            .lock()
-            .await
-            .clone()
-            .ok_or_else(|| anyhow!("no Slack tab connected (open app.slack.com)"))?;
+        let tx = self.ext_sender().await?;
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         tx.send(Outbound::Command(Command {
             id,
