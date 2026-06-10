@@ -244,3 +244,17 @@ pub struct OutboundAction {
     pub reason: String,
     pub created_at: i64,
 }
+
+/// A goal in the registry (#82, Phase 8): what the user/agent is trying to accomplish, used as the
+/// relevance yardstick for triage and goal-scoped rules. `priority` mirrors the issue p-labels
+/// (0 = highest). No pattern field — semantic matching is the agent's job, the table stays dumb.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct Goal {
+    pub id: i64,
+    pub title: String,
+    pub description: String,
+    pub priority: i64,
+    pub enabled: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}

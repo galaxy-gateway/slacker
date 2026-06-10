@@ -555,6 +555,67 @@ impl State {
         Ok(json!({ "ok": true, "scope": scope, "id": id, "excluded": excluded }))
     }
 
+    /// Add a goal (#82). Local-governance write, audited as scope=goal.
+    async fn add_goal(&self, args: Value) -> Result<Value> {
+        let title = args
+            .get("title")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("add_goal requires title"))?;
+        let description = args
+            .get("description")
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
+        let priority = args.get("priority").and_then(|v| v.as_i64()).unwrap_or(2);
+        let id = db::insert_goal(&self.db, title, description, priority).await?;
+        db::record_data_action(
+            &self.db,
+            "add_goal",
+            "goal",
+            None,
+            Some(&id.to_string()),
+            &format!("title={title}"),
+        )
+        .await
+        .ok();
+        Ok(json!({ "ok": true, "id": id }))
+    }
+
+    /// Update a goal (#82). Omitted fields are left unchanged. Local-governance write.
+    async fn update_goal(&self, args: Value) -> Result<Value> {
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_i64())
+            .ok_or_else(|| anyhow!("update_goal requires id"))?;
+        let title = args.get("title").and_then(|v| v.as_str()).map(String::from);
+        let description = args
+            .get("description")
+            .and_then(|v| v.as_str())
+            .map(String::from);
+        let priority = args.get("priority").and_then(|v| v.as_i64());
+        let enabled = args.get("enabled").and_then(|v| v.as_bool());
+        let n = db::update_goal(&self.db, id, title, description, priority, enabled).await?;
+        if n == 0 {
+            return Err(anyhow!("no goal with id {id}"));
+        }
+        db::record_data_action(&self.db, "update_goal", "goal", None, Some(&id.to_string()), "")
+            .await
+            .ok();
+        Ok(json!({ "ok": true, "id": id }))
+    }
+
+    /// Hard-delete a goal (#82). Local-governance write.
+    async fn delete_goal(&self, args: Value) -> Result<Value> {
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_i64())
+            .ok_or_else(|| anyhow!("delete_goal requires id"))?;
+        let n = db::delete_goal(&self.db, id).await?;
+        db::record_data_action(&self.db, "delete_goal", "goal", None, Some(&id.to_string()), "")
+            .await
+            .ok();
+        Ok(json!({ "ok": true, "deleted": n }))
+    }
+
     /// Mark a thread seen (#33). MCP resolves the channel to an id and relays here via the control
     /// socket so the daemon stays the only writer.
     async fn mark_thread_seen(&self, args: Value) -> Result<Value> {
@@ -746,6 +807,10 @@ async fn main() -> Result<()> {
                     "forget" => st.forget(args).await,
                     // Mute / unmute (#55) — stop ingest for a thread/channel. Local.
                     "set_mute" => st.set_mute(args).await,
+                    // Goal registry (#82) — local-governance writes, audited as scope=goal.
+                    "add_goal" => st.add_goal(args).await,
+                    "update_goal" => st.update_goal(args).await,
+                    "delete_goal" => st.delete_goal(args).await,
                     // Retention policy (#59) — read / write / run the auto-cleanup. Local.
                     "get_retention_config" => Ok(json!(db::get_retention_config(&st.db).await?)),
                     "set_retention_config" => st.set_retention_config(args).await,

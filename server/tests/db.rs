@@ -522,3 +522,41 @@ async fn alerts_insert_and_list_unacked_filter() {
     let unacked = db::list_alerts(&db, None, true).await.unwrap();
     assert_eq!(unacked.len(), 1);
 }
+
+#[tokio::test]
+async fn goal_registry_crud_roundtrips() {
+    let (_d, db) = fresh().await;
+    // Insert two goals; ids autoincrement.
+    let g1 = db::insert_goal(&db, "Ship Phase 8", "triage layer", 0)
+        .await
+        .unwrap();
+    let _g2 = db::insert_goal(&db, "Reduce noise", "", 2).await.unwrap();
+
+    // list_goals orders enabled-first, then by priority asc.
+    let goals = db::list_goals(&db).await.unwrap();
+    assert_eq!(goals.len(), 2);
+    assert_eq!(goals[0].id, g1);
+    assert_eq!(goals[0].priority, 0);
+    assert!(goals[0].enabled);
+
+    // Partial update leaves omitted fields untouched, bumps the row.
+    let n = db::update_goal(&db, g1, None, Some("now with detail".into()), None, Some(false))
+        .await
+        .unwrap();
+    assert_eq!(n, 1);
+    let g = db::get_goal(&db, g1).await.unwrap().unwrap();
+    assert_eq!(g.title, "Ship Phase 8"); // unchanged
+    assert_eq!(g.description, "now with detail");
+    assert!(!g.enabled);
+
+    // Disabled goal now sorts after the enabled one.
+    let goals = db::list_goals(&db).await.unwrap();
+    assert!(goals[0].enabled && !goals[1].enabled);
+
+    // Update of a missing id affects no rows.
+    assert_eq!(db::update_goal(&db, 999, None, None, None, None).await.unwrap(), 0);
+
+    // Delete returns rows affected; gone afterwards.
+    assert_eq!(db::delete_goal(&db, g1).await.unwrap(), 1);
+    assert!(db::get_goal(&db, g1).await.unwrap().is_none());
+}

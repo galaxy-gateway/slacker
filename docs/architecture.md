@@ -46,6 +46,23 @@ the same relay.
 sequence — `navigate` (open the channel so its composer is the target) then `write`/`send_message`
 (gated). The write gate stays authoritative; a failed navigate short-circuits before any send.
 
+## Goal-aware triage (Phase 8)
+
+The semantic layer that lets an agent know what *matters*, built on top of the scraping pipeline.
+
+- **Goal registry (#82)** — a workspace-global `goals` table (migration `0010_goals.sql`):
+  `title`, `description`, `priority` (0 = highest, mirrors the issue p-labels), `enabled`, timestamps.
+  It is the **relevance yardstick** that per-message triage and goal-scoped rules measure against.
+  Deliberately dumb — no `pattern`/auto-matching, because semantic judgement is the agent's job.
+  MCP tools: `list_goals` (read, direct SQLite), `add_goal` / `update_goal` / `delete_goal`.
+  The writes are **local-governance** writes (DB only, never touch Slack) — same category as
+  `mute_thread` / `set_retention_policy`: they ride the control socket to the daemon (the sole
+  writer) and are audited in `data_actions` with `scope='goal'`. Prefer `update_goal(enabled=false)`
+  over `delete_goal` to soft-disable and keep history.
+- Still to land in Phase 8: per-message triage state (#83), the decision log (#84), triage-aware
+  read filtering (#85, the payoff), goal-scoped alert rules (#86), and the triage queue + cursor
+  (#87). See the issues for the design; ordering is goals → triage → filtering → queue → rules.
+
 ## Lifecycle gotchas
 
 - **MV3 service-worker termination.** The SW is killed after ~30s idle. We mitigate with

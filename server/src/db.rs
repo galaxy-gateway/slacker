@@ -7,8 +7,8 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::{
-    Alert, AlertRule, Channel, ChannelSummary, Message, OutboundAction, ReactedMessage, ThreadInfo,
-    UserCount, WriteConfig,
+    Alert, AlertRule, Channel, ChannelSummary, Goal, Message, OutboundAction, ReactedMessage,
+    ThreadInfo, UserCount, WriteConfig,
 };
 
 pub type Db = Pool<Sqlite>;
@@ -68,6 +68,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0007_file_local.sql"),
         include_str!("../migrations/0008_governance.sql"),
         include_str!("../migrations/0009_mute.sql"),
+        include_str!("../migrations/0010_goals.sql"),
     ] {
         // Strip `--` line comments before splitting on ';' — otherwise a semicolon inside a comment
         // (e.g. "additive column; the loader …") splits a statement mid-way. None of our migrations
@@ -681,6 +682,80 @@ pub async fn record_data_action(
     .execute(db)
     .await?;
     Ok(())
+}
+
+// --- Goal registry (#82, Phase 8) ---
+
+/// Insert a goal; returns its new id. created_at/updated_at default to now in the schema.
+pub async fn insert_goal(db: &Db, title: &str, description: &str, priority: i64) -> Result<i64> {
+    let res = sqlx::query(
+        "INSERT INTO goals (title, description, priority) VALUES (?1, ?2, ?3)",
+    )
+    .bind(title)
+    .bind(description)
+    .bind(priority)
+    .execute(db)
+    .await?;
+    Ok(res.last_insert_rowid())
+}
+
+/// Partial update — each None leaves the existing column untouched (COALESCE). Returns rows affected
+/// (0 = no goal with that id). Always bumps updated_at.
+pub async fn update_goal(
+    db: &Db,
+    id: i64,
+    title: Option<String>,
+    description: Option<String>,
+    priority: Option<i64>,
+    enabled: Option<bool>,
+) -> Result<u64> {
+    let res = sqlx::query(
+        "UPDATE goals SET
+            title       = COALESCE(?2, title),
+            description = COALESCE(?3, description),
+            priority    = COALESCE(?4, priority),
+            enabled     = COALESCE(?5, enabled),
+            updated_at  = strftime('%s','now')
+         WHERE id = ?1",
+    )
+    .bind(id)
+    .bind(title)
+    .bind(description)
+    .bind(priority)
+    .bind(enabled)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected())
+}
+
+/// All goals, enabled first then by priority (0 = highest), newest id last as a stable tiebreak.
+pub async fn list_goals(db: &Db) -> Result<Vec<Goal>> {
+    Ok(sqlx::query_as::<_, Goal>(
+        "SELECT id, title, description, priority, enabled, created_at, updated_at
+         FROM goals ORDER BY enabled DESC, priority ASC, id ASC",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// One goal by id, or None.
+pub async fn get_goal(db: &Db, id: i64) -> Result<Option<Goal>> {
+    Ok(sqlx::query_as::<_, Goal>(
+        "SELECT id, title, description, priority, enabled, created_at, updated_at
+         FROM goals WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// Hard-delete a goal; returns rows affected. Prefer update_goal(enabled=0) for soft-disable.
+pub async fn delete_goal(db: &Db, id: i64) -> Result<u64> {
+    let res = sqlx::query("DELETE FROM goals WHERE id = ?1")
+        .bind(id)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected())
 }
 
 // --- Hard purge (#56) ---

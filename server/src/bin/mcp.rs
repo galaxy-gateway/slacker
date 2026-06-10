@@ -598,6 +598,52 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
         },
         {
+            "name": "list_goals",
+            "description": "List the goal registry (#82): what the user/agent is working toward, used as the relevance yardstick for triage. Returns goals enabled-first, by priority (0 = highest). Read-only, local.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": read_only()
+        },
+        {
+            "name": "add_goal",
+            "description": "Add a goal to the registry (#82). priority 0 = highest (mirrors issue p-labels), default 2. Returns the new goal id. Local only — does not touch Slack.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "title": { "type": "string", "description": "short goal title" },
+                    "description": { "type": "string", "default": "", "description": "optional detail" },
+                    "priority": { "type": "integer", "default": 2, "description": "0 = highest" }
+                },
+                "required": ["title"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "update_goal",
+            "description": "Update a goal (#82) by id. Any omitted field is left unchanged. Set enabled false to soft-disable (preferred over delete_goal). Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "goal id" },
+                    "title": { "type": "string" },
+                    "description": { "type": "string" },
+                    "priority": { "type": "integer", "description": "0 = highest" },
+                    "enabled": { "type": "boolean" }
+                },
+                "required": ["id"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "delete_goal",
+            "description": "Hard-delete a goal (#82) by id. Prefer update_goal with enabled=false to soft-disable and keep history. Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "id": { "type": "integer", "description": "goal id" } },
+                "required": ["id"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
+        },
+        {
             "name": "search_slack",
             "description": "Org-wide search using Slack's OWN search (not just what Slacker has stored): drives the live Slack tab's search box and scrapes the result rows. Returns { query, count, results:[{channel, ts, user, text, permalink}] }. Needs a connected Slack tab; results are limited to what renders (virtualized). Note: this changes what the Slack tab is showing.",
             "inputSchema": {
@@ -979,6 +1025,36 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             .await
         }
         "run_retention" => control::call("run_retention", json!({})).await,
+
+        // Goal registry (#82). Reads go direct to SQLite; writes ride the control-socket governance
+        // path (daemon is the sole writer) and are audited in data_actions with scope=goal.
+        "list_goals" => Ok(json!(db::list_goals(db).await?)),
+        "add_goal" => {
+            let title = s("title").ok_or_else(|| anyhow::anyhow!("title required"))?;
+            control::call(
+                "add_goal",
+                json!({ "title": title, "description": s("description"), "priority": i("priority") }),
+            )
+            .await
+        }
+        "update_goal" => {
+            let id = i("id").ok_or_else(|| anyhow::anyhow!("id required"))?;
+            control::call(
+                "update_goal",
+                json!({
+                    "id": id,
+                    "title": s("title"),
+                    "description": s("description"),
+                    "priority": i("priority"),
+                    "enabled": args.get("enabled").and_then(|v| v.as_bool()),
+                }),
+            )
+            .await
+        }
+        "delete_goal" => {
+            let id = i("id").ok_or_else(|| anyhow::anyhow!("id required"))?;
+            control::call("delete_goal", json!({ "id": id })).await
+        }
 
         // Watch / unwatch a thread (#31). Local — relay set_subscribed to the daemon.
         "watch_thread" | "unwatch_thread" => {
