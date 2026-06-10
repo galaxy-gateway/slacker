@@ -61,6 +61,26 @@ const SLACKER_SELECTORS = {
   // Channel header — used to derive the current channel name/id.
   channelHeaderName: '[data-qa="channel_name"], .p-view_header__channel_title',
 
+  // --- Threads page (aggregated all-threads view) ---
+  // The view mounts at /client/{TEAM} with NO channel slot in the URL, so detection is DOM-based.
+  threadsView: '[data-qa="threads_view"], #threads_view',
+  // Every virtual-list row in the Threads view. Row ids encode the thread:
+  //   threads_view_heading-{CID}-{ROOT_TS}     header (channel name link)
+  //   threads_view_root-{CID}-{ROOT_TS}        root message row
+  //   threads_view_load_older-{CID}-{ROOT_TS}  Show-N-more-replies row
+  //   threads_view_{CID}-{ROOT_TS}-{REPLY_TS}  one reply row
+  //   threads_view_footer-{CID}-{ROOT_TS}      reply composer row
+  threadsViewItem: '[data-qa="virtual-list-item"][id^="threads_view"]',
+  // The Show-N-more-replies click target inside a load_older row. NOT a <button> — it is a
+  // cursor-pointer div keyed data-qa=load_older_message (verified live).
+  threadsViewLoadOlder:
+    '[data-qa="virtual-list-item"][id^="threads_view_load_older"] [data-qa="load_older_message"], [data-qa="virtual-list-item"][id^="threads_view_load_older"] button',
+  // Sidebar "Threads" nav item — clicked to client-side navigate to the Threads view.
+  sidebarThreadsNav: '[data-qa="channel_sidebar_vall_threads"]',
+  // Best-effort expander for truncated message text ("Show more") inside a rendered row.
+  messageShowMore:
+    '[data-qa="message_show_more"], button[data-qa="show_more"], .c-message__show_more, button[aria-label^="Show more" i]',
+
   // Org-wide search (#48) — drive Slack's own search + scrape results. Best-effort; verify live.
   // The top-nav search is a BUTTON that opens a search modal; click it, then type in the modal input.
   // The search field is now a Quill contenteditable (data-qa=texty_input, aria-label=Query), NOT an

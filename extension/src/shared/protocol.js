@@ -11,6 +11,8 @@ const SLACKER_PROTOCOL = {
   // v4 (#58): adds query_stored / stored_result for the backed-up indicator
   // v5 (#65): adds query_thread_state / thread_state
   // v6 (#69): adds query_stats / stats
+  // v6 (additive, no bump): thread frames may carry source: "threads_page" — the daemon
+  // auto-subscribes threads ingested from the aggregated Threads view
   VERSION: 6,
 
   // extension -> daemon

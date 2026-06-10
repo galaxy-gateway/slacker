@@ -337,6 +337,48 @@ function refreshBackfill() {
   });
 }
 
+// --- Threads-page backfill: sweep the aggregated Threads view ---
+const tbackfillStart = document.getElementById("tbackfill-start");
+const tbackfillStop = document.getElementById("tbackfill-stop");
+const tbackfillStatus = document.getElementById("tbackfill-status");
+
+tbackfillStart.addEventListener("click", () => {
+  chrome.storage.local.set({
+    slackerThreadsBackfill: { running: true, scrolls: 0, threads: 0, reason: "starting" },
+  });
+  sendToSlackTab("startThreadsBackfill", () =>
+    chrome.storage.local.set({
+      slackerThreadsBackfill: {
+        running: false,
+        done: true,
+        scrolls: 0,
+        threads: 0,
+        reason: "open and focus a Slack tab first",
+      },
+    })
+  );
+});
+tbackfillStop.addEventListener("click", () => sendToSlackTab("stopThreadsBackfill"));
+
+function refreshThreadsBackfill() {
+  chrome.storage.local.get(["slackerThreadsBackfill"], (r) => {
+    const b = r.slackerThreadsBackfill;
+    if (!b) {
+      tbackfillStatus.textContent = "";
+      tbackfillStop.hidden = true;
+      tbackfillStart.hidden = false;
+      return;
+    }
+    tbackfillStop.hidden = !b.running;
+    tbackfillStart.hidden = !!b.running;
+    if (b.running) {
+      tbackfillStatus.textContent = `sweeping… ${b.threads || 0} threads (${b.scrolls} batches)`;
+    } else if (b.done) {
+      tbackfillStatus.textContent = `done: ${b.reason} (${b.threads || 0} threads)`;
+    }
+  });
+}
+
 // --- Write policy (#22) ---
 const wEnabled = document.getElementById("w-enabled");
 const wDryrun = document.getElementById("w-dryrun");
@@ -594,11 +636,13 @@ function refreshDataMgmt() {
 
 refreshStatus();
 refreshBackfill();
+refreshThreadsBackfill();
 refreshRotator();
 refreshDataMgmt();
 setInterval(() => {
   refreshStatus();
   refreshBackfill();
+  refreshThreadsBackfill();
   refreshRotator();
   refreshDataMgmt();
 }, 1000);

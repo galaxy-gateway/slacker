@@ -143,7 +143,9 @@ async fn retention_config_roundtrip_and_age_purge() {
     db::upsert_message(&db, "C1", "2.0", "b", "new", None, None, "")
         .await
         .unwrap();
-    db::upsert_reaction(&db, "C1", "1.0", "wave", "c", 1).await.unwrap();
+    db::upsert_reaction(&db, "C1", "1.0", "wave", "c", 1)
+        .await
+        .unwrap();
     sqlx::query("UPDATE messages SET ingested_at = 1000 WHERE ts = '1.0'")
         .execute(&db)
         .await
@@ -151,7 +153,9 @@ async fn retention_config_roundtrip_and_age_purge() {
     let counts = db::purge_messages_older_than(&db, 5000).await.unwrap();
     assert_eq!(counts.messages, 1);
     assert_eq!(counts.reactions, 1);
-    let hist = db::channel_history(&db, "C1", &db::Page::with_limit(10)).await.unwrap();
+    let hist = db::channel_history(&db, "C1", &db::Page::with_limit(10))
+        .await
+        .unwrap();
     assert_eq!(hist.len(), 1);
     assert_eq!(hist[0].ts, "2.0");
 }
@@ -163,7 +167,9 @@ async fn mute_flags_loaders_and_rescrape_exclusion() {
         .await
         .unwrap();
     db::refresh_thread(&db, "C1", "1.0").await.unwrap();
-    db::set_thread_subscribed(&db, "C1", "1.0", true).await.unwrap();
+    db::set_thread_subscribed(&db, "C1", "1.0", true)
+        .await
+        .unwrap();
     assert_eq!(db::subscribed_threads(&db).await.unwrap().len(), 1);
 
     // Muting drops it from the re-scrape work-list and shows in the loader.
@@ -175,7 +181,10 @@ async fn mute_flags_loaders_and_rescrape_exclusion() {
     );
 
     db::set_channel_muted(&db, "C9", true).await.unwrap();
-    assert!(db::load_muted_channels(&db).await.unwrap().contains(&"C9".to_string()));
+    assert!(db::load_muted_channels(&db)
+        .await
+        .unwrap()
+        .contains(&"C9".to_string()));
 
     // Reversible.
     db::set_thread_muted(&db, "C1", "1.0", false).await.unwrap();
@@ -192,7 +201,9 @@ async fn purge_thread_deletes_rows_and_dry_run_counts() {
     db::upsert_message(&db, "C1", "2.0", "b", "r1", Some("1.0"), None, "")
         .await
         .unwrap();
-    db::upsert_reaction(&db, "C1", "2.0", "wave", "c", 1).await.unwrap();
+    db::upsert_reaction(&db, "C1", "2.0", "wave", "c", 1)
+        .await
+        .unwrap();
     db::upsert_file(&db, "C1", "2.0", "f.pdf", "https://x/f", "", "", false)
         .await
         .unwrap();
@@ -216,7 +227,9 @@ async fn purge_thread_deletes_rows_and_dry_run_counts() {
     assert_eq!(db::thread(&db, "C1", "1.0").await.unwrap().len(), 0);
     assert!(db::files_for(&db, "C1", "2.0").await.unwrap().is_empty());
     // The unrelated message is untouched.
-    let hist = db::channel_history(&db, "C1", &db::Page::with_limit(10)).await.unwrap();
+    let hist = db::channel_history(&db, "C1", &db::Page::with_limit(10))
+        .await
+        .unwrap();
     assert_eq!(hist.len(), 1);
     assert_eq!(hist[0].ts, "9.0");
 }
@@ -253,11 +266,19 @@ async fn soft_exclude_hides_thread_from_default_reads() {
         .await
         .unwrap();
     db::refresh_thread(&db, "C1", "1.0").await.unwrap();
-    assert_eq!(db::thread_states(&db, "C1", 10, false).await.unwrap().len(), 1);
+    assert_eq!(
+        db::thread_states(&db, "C1", 10, false).await.unwrap().len(),
+        1
+    );
 
     // Excluding hides it from default reads but keeps it for include_excluded.
-    db::set_thread_excluded(&db, "C1", "1.0", true).await.unwrap();
-    assert_eq!(db::thread_states(&db, "C1", 10, false).await.unwrap().len(), 0);
+    db::set_thread_excluded(&db, "C1", "1.0", true)
+        .await
+        .unwrap();
+    assert_eq!(
+        db::thread_states(&db, "C1", 10, false).await.unwrap().len(),
+        0
+    );
     let shown = db::thread_states(&db, "C1", 10, true).await.unwrap();
     assert_eq!(shown.len(), 1);
     assert!(shown[0].excluded);
@@ -268,7 +289,10 @@ async fn soft_exclude_hides_thread_from_default_reads() {
     db::set_thread_excluded(&db, "C1", "1.0", false)
         .await
         .unwrap();
-    assert_eq!(db::thread_states(&db, "C1", 10, false).await.unwrap().len(), 1);
+    assert_eq!(
+        db::thread_states(&db, "C1", 10, false).await.unwrap().len(),
+        1
+    );
 }
 
 #[tokio::test]
@@ -291,17 +315,37 @@ async fn files_upsert_dedup_and_query() {
         .await
         .unwrap();
     // Re-scrape of the same (name, url) updates metadata rather than duplicating.
-    db::upsert_file(&db, "C1", "1.0", "report.pdf", "https://f/x", "application/pdf", "", false)
-        .await
-        .unwrap();
-    db::upsert_file(&db, "C1", "1.0", "shot.png", "https://f/y", "", "https://t/y", false)
-        .await
-        .unwrap();
+    db::upsert_file(
+        &db,
+        "C1",
+        "1.0",
+        "report.pdf",
+        "https://f/x",
+        "application/pdf",
+        "",
+        false,
+    )
+    .await
+    .unwrap();
+    db::upsert_file(
+        &db,
+        "C1",
+        "1.0",
+        "shot.png",
+        "https://f/y",
+        "",
+        "https://t/y",
+        false,
+    )
+    .await
+    .unwrap();
     let files = db::files_for(&db, "C1", "1.0").await.unwrap();
     assert_eq!(files.len(), 2);
     let pdf = files.iter().find(|f| f.name == "report.pdf").unwrap();
     assert_eq!(pdf.mimetype, "application/pdf");
-    assert!(files.iter().any(|f| f.name == "shot.png" && f.thumb_url == "https://t/y"));
+    assert!(files
+        .iter()
+        .any(|f| f.name == "shot.png" && f.thumb_url == "https://t/y"));
 }
 
 #[tokio::test]
@@ -540,9 +584,16 @@ async fn goal_registry_crud_roundtrips() {
     assert!(goals[0].enabled);
 
     // Partial update leaves omitted fields untouched, bumps the row.
-    let n = db::update_goal(&db, g1, None, Some("now with detail".into()), None, Some(false))
-        .await
-        .unwrap();
+    let n = db::update_goal(
+        &db,
+        g1,
+        None,
+        Some("now with detail".into()),
+        None,
+        Some(false),
+    )
+    .await
+    .unwrap();
     assert_eq!(n, 1);
     let g = db::get_goal(&db, g1).await.unwrap().unwrap();
     assert_eq!(g.title, "Ship Phase 8"); // unchanged
@@ -554,7 +605,12 @@ async fn goal_registry_crud_roundtrips() {
     assert!(goals[0].enabled && !goals[1].enabled);
 
     // Update of a missing id affects no rows.
-    assert_eq!(db::update_goal(&db, 999, None, None, None, None).await.unwrap(), 0);
+    assert_eq!(
+        db::update_goal(&db, 999, None, None, None, None)
+            .await
+            .unwrap(),
+        0
+    );
 
     // Delete returns rows affected; gone afterwards.
     assert_eq!(db::delete_goal(&db, g1).await.unwrap(), 1);

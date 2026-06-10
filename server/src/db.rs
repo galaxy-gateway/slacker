@@ -647,9 +647,11 @@ pub async fn set_channel_muted(db: &Db, channel_id: &str, muted: bool) -> Result
 
 /// Muted channel ids (#55), for the daemon's in-memory ingest filter.
 pub async fn load_muted_channels(db: &Db) -> Result<Vec<String>> {
-    Ok(sqlx::query_scalar("SELECT id FROM channels WHERE muted = 1")
-        .fetch_all(db)
-        .await?)
+    Ok(
+        sqlx::query_scalar("SELECT id FROM channels WHERE muted = 1")
+            .fetch_all(db)
+            .await?,
+    )
 }
 
 /// Muted threads as (channel_id, root_ts) (#55), for the in-memory ingest filter.
@@ -688,14 +690,12 @@ pub async fn record_data_action(
 
 /// Insert a goal; returns its new id. created_at/updated_at default to now in the schema.
 pub async fn insert_goal(db: &Db, title: &str, description: &str, priority: i64) -> Result<i64> {
-    let res = sqlx::query(
-        "INSERT INTO goals (title, description, priority) VALUES (?1, ?2, ?3)",
-    )
-    .bind(title)
-    .bind(description)
-    .bind(priority)
-    .execute(db)
-    .await?;
+    let res = sqlx::query("INSERT INTO goals (title, description, priority) VALUES (?1, ?2, ?3)")
+        .bind(title)
+        .bind(description)
+        .bind(priority)
+        .execute(db)
+        .await?;
     Ok(res.last_insert_rowid())
 }
 
@@ -763,7 +763,12 @@ pub async fn delete_goal(db: &Db, id: i64) -> Result<u64> {
 // Returned as (messages, reactions, threads?, files); threads is None for message scope.
 fn scope_sql(
     scope: &str,
-) -> Result<(&'static str, &'static str, Option<&'static str>, &'static str)> {
+) -> Result<(
+    &'static str,
+    &'static str,
+    Option<&'static str>,
+    &'static str,
+)> {
     Ok(match scope {
         "channel" => (
             "channel_id = ?1",
@@ -825,13 +830,43 @@ pub async fn purge_counts(
 ) -> Result<crate::models::PurgeCounts> {
     let (m, r, t, f) = scope_sql(scope)?;
     Ok(crate::models::PurgeCounts {
-        messages: count_scoped(db, &format!("SELECT COUNT(*) FROM messages WHERE {m}"), scope, channel, id).await?,
-        reactions: count_scoped(db, &format!("SELECT COUNT(*) FROM reactions WHERE {r}"), scope, channel, id).await?,
+        messages: count_scoped(
+            db,
+            &format!("SELECT COUNT(*) FROM messages WHERE {m}"),
+            scope,
+            channel,
+            id,
+        )
+        .await?,
+        reactions: count_scoped(
+            db,
+            &format!("SELECT COUNT(*) FROM reactions WHERE {r}"),
+            scope,
+            channel,
+            id,
+        )
+        .await?,
         threads: match t {
-            Some(tw) => count_scoped(db, &format!("SELECT COUNT(*) FROM threads WHERE {tw}"), scope, channel, id).await?,
+            Some(tw) => {
+                count_scoped(
+                    db,
+                    &format!("SELECT COUNT(*) FROM threads WHERE {tw}"),
+                    scope,
+                    channel,
+                    id,
+                )
+                .await?
+            }
             None => 0,
         },
-        files: count_scoped(db, &format!("SELECT COUNT(*) FROM files WHERE {f}"), scope, channel, id).await?,
+        files: count_scoped(
+            db,
+            &format!("SELECT COUNT(*) FROM files WHERE {f}"),
+            scope,
+            channel,
+            id,
+        )
+        .await?,
     })
 }
 
@@ -844,13 +879,43 @@ pub async fn purge_rows(
     id: &str,
 ) -> Result<crate::models::PurgeCounts> {
     let (m, r, t, f) = scope_sql(scope)?;
-    let reactions = exec_scoped(db, &format!("DELETE FROM reactions WHERE {r}"), scope, channel, id).await?;
-    let files = exec_scoped(db, &format!("DELETE FROM files WHERE {f}"), scope, channel, id).await?;
+    let reactions = exec_scoped(
+        db,
+        &format!("DELETE FROM reactions WHERE {r}"),
+        scope,
+        channel,
+        id,
+    )
+    .await?;
+    let files = exec_scoped(
+        db,
+        &format!("DELETE FROM files WHERE {f}"),
+        scope,
+        channel,
+        id,
+    )
+    .await?;
     let threads = match t {
-        Some(tw) => exec_scoped(db, &format!("DELETE FROM threads WHERE {tw}"), scope, channel, id).await?,
+        Some(tw) => {
+            exec_scoped(
+                db,
+                &format!("DELETE FROM threads WHERE {tw}"),
+                scope,
+                channel,
+                id,
+            )
+            .await?
+        }
         None => 0,
     };
-    let messages = exec_scoped(db, &format!("DELETE FROM messages WHERE {m}"), scope, channel, id).await?;
+    let messages = exec_scoped(
+        db,
+        &format!("DELETE FROM messages WHERE {m}"),
+        scope,
+        channel,
+        id,
+    )
+    .await?;
     Ok(crate::models::PurgeCounts {
         messages,
         reactions,
@@ -928,10 +993,7 @@ pub async fn set_retention_config(db: &Db, cfg: &crate::models::RetentionConfig)
 
 /// Age-based purge (#59): delete messages (and their reactions + files) ingested before `cutoff`
 /// (epoch seconds). Returns the rows removed. Threads registry rows are left (small, harmless).
-pub async fn purge_messages_older_than(
-    db: &Db,
-    cutoff: i64,
-) -> Result<crate::models::PurgeCounts> {
+pub async fn purge_messages_older_than(db: &Db, cutoff: i64) -> Result<crate::models::PurgeCounts> {
     // Delete reactions of soon-to-be-deleted messages first (no ingested_at of their own).
     let reactions = sqlx::query(
         "DELETE FROM reactions WHERE (channel_id, ts) IN
@@ -1019,8 +1081,7 @@ pub async fn stored_ts(db: &Db, channel_id: &str, ts: &[String]) -> Result<Vec<S
         .map(|i| format!("?{}", i + 2))
         .collect::<Vec<_>>()
         .join(",");
-    let sql =
-        format!("SELECT ts FROM messages WHERE channel_id = ?1 AND ts IN ({placeholders})");
+    let sql = format!("SELECT ts FROM messages WHERE channel_id = ?1 AND ts IN ({placeholders})");
     let mut q = sqlx::query_scalar::<_, String>(&sql).bind(channel_id);
     for t in ts {
         q = q.bind(t);

@@ -164,7 +164,10 @@ impl State {
                 return;
             }
         };
-        tracing::info!(count = threads.len(), "rescrape: sweeping subscribed threads");
+        tracing::info!(
+            count = threads.len(),
+            "rescrape: sweeping subscribed threads"
+        );
         for t in threads {
             let args = json!({ "channel_id": t.channel_id, "thread_ts": t.root_ts });
             if let Err(e) = self.dispatch_command("scrape_thread", args).await {
@@ -246,11 +249,38 @@ impl State {
         }))
     }
 
+    /// Kick off a sweep of the aggregated Threads page without waiting for it. The extension
+    /// navigates to the Threads view, scrolls the whole list, and expands each thread's older
+    /// replies in place — far longer than the relay timeout, so fire-and-forget like
+    /// scrape_channel_threads. Ingested frames carry source=threads_page and get auto-subscribed.
+    async fn scrape_threads_page(&self, args: Value) -> Result<Value> {
+        let tx = self
+            .ext_tx
+            .lock()
+            .await
+            .clone()
+            .ok_or_else(|| anyhow!("no Slack tab connected (open app.slack.com)"))?;
+        let id = self.next_id.fetch_add(1, Ordering::SeqCst);
+        tx.send(Outbound::Command(Command {
+            id,
+            action: "scrape_threads_page".to_string(),
+            args,
+        }))
+        .map_err(|_| anyhow!("extension disconnected"))?;
+        Ok(json!({
+            "started": true,
+            "note": "sweeping the Threads page in the background; threads stream in via ingest and are auto-subscribed"
+        }))
+    }
+
     /// Hard purge (#56): delete a scope's rows and unlink its downloaded file blobs, or — with
     /// files_only — just remove the blobs and keep re-downloadable metadata. `dry_run` reports what
     /// would go without deleting. Local governance: no Slack contact, audited in `data_actions`.
     async fn forget(&self, args: Value) -> Result<Value> {
-        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("thread");
+        let scope = args
+            .get("scope")
+            .and_then(|v| v.as_str())
+            .unwrap_or("thread");
         let channel = args
             .get("channel_id")
             .and_then(|v| v.as_str())
@@ -258,10 +288,18 @@ impl State {
         // id (thread root ts / message ts) is required except for channel scope.
         let id = args.get("id").and_then(|v| v.as_str()).unwrap_or("");
         if scope != "channel" && id.is_empty() {
-            return Err(anyhow!("forget requires id (thread root ts or message ts) for this scope"));
+            return Err(anyhow!(
+                "forget requires id (thread root ts or message ts) for this scope"
+            ));
         }
-        let files_only = args.get("files_only").and_then(|v| v.as_bool()).unwrap_or(false);
-        let dry_run = args.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
+        let files_only = args
+            .get("files_only")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let dry_run = args
+            .get("dry_run")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
 
         // Sum the on-disk bytes of in-scope downloaded files (for the report + to free them).
         let files = db::files_in_scope(&self.db, scope, channel, id).await?;
@@ -303,7 +341,9 @@ impl State {
             )
             .await
             .ok();
-            Ok(json!({ "purged_files": true, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed, "metadata_kept": kept }))
+            Ok(
+                json!({ "purged_files": true, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed, "metadata_kept": kept }),
+            )
         } else {
             let deleted = db::purge_rows(&self.db, scope, channel, id).await?;
             // Tombstone-mute the scope so the live scraper does not immediately re-ingest what was
@@ -318,7 +358,10 @@ impl State {
                 }
                 "channel" => {
                     db::set_channel_muted(&self.db, channel, true).await.ok();
-                    self.muted_channels.write().await.insert(channel.to_string());
+                    self.muted_channels
+                        .write()
+                        .await
+                        .insert(channel.to_string());
                 }
                 _ => {}
             }
@@ -328,20 +371,27 @@ impl State {
                 scope,
                 Some(channel),
                 Some(id),
-                &format!("msgs={} files={} bytes={}", deleted.messages, deleted.files, bytes_freed),
+                &format!(
+                    "msgs={} files={} bytes={}",
+                    deleted.messages, deleted.files, bytes_freed
+                ),
             )
             .await
             .ok();
-            Ok(json!({ "forgotten": true, "muted": scope != "message", "deleted": deleted, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed }))
+            Ok(
+                json!({ "forgotten": true, "muted": scope != "message", "deleted": deleted, "blobs_removed": blobs_removed, "bytes_freed": bytes_freed }),
+            )
         }
     }
 
     /// Persist the retention policy (#59).
     async fn set_retention_config(&self, args: Value) -> Result<Value> {
-        let cfg: slacker::models::RetentionConfig = serde_json::from_value(args)
-            .map_err(|e| anyhow!("bad retention config: {e}"))?;
+        let cfg: slacker::models::RetentionConfig =
+            serde_json::from_value(args).map_err(|e| anyhow!("bad retention config: {e}"))?;
         db::set_retention_config(&self.db, &cfg).await?;
-        Ok(json!({ "ok": true, "max_age_days": cfg.max_age_days, "max_file_bytes": cfg.max_file_bytes }))
+        Ok(
+            json!({ "ok": true, "max_age_days": cfg.max_age_days, "max_file_bytes": cfg.max_file_bytes }),
+        )
     }
 
     /// One retention pass (#59): age-purge old messages, then LRU-evict downloaded file blobs over
@@ -360,18 +410,28 @@ impl State {
                         "global",
                         None,
                         None,
-                        &format!("days={} msgs={} files={}", cfg.max_age_days, counts.messages, counts.files),
+                        &format!(
+                            "days={} msgs={} files={}",
+                            cfg.max_age_days, counts.messages, counts.files
+                        ),
                     )
                     .await
                     .ok();
-                    tracing::info!(days = cfg.max_age_days, msgs = counts.messages, files = counts.files, "retention: age purge");
+                    tracing::info!(
+                        days = cfg.max_age_days,
+                        msgs = counts.messages,
+                        files = counts.files,
+                        "retention: age purge"
+                    );
                 }
                 report["age_purged"] = json!(counts);
             }
         }
 
         if cfg.max_file_bytes > 0 {
-            let files = db::downloaded_files_oldest_first(&self.db).await.unwrap_or_default();
+            let files = db::downloaded_files_oldest_first(&self.db)
+                .await
+                .unwrap_or_default();
             let mut sized = Vec::new();
             let mut total: u64 = 0;
             for f in files {
@@ -388,9 +448,16 @@ impl State {
                         break;
                     }
                     if tokio::fs::remove_file(&f.local_path).await.is_ok() {
-                        db::set_file_local_path(&self.db, &f.channel_id, &f.ts, &f.name, &f.url, "")
-                            .await
-                            .ok();
+                        db::set_file_local_path(
+                            &self.db,
+                            &f.channel_id,
+                            &f.ts,
+                            &f.name,
+                            &f.url,
+                            "",
+                        )
+                        .await
+                        .ok();
                         freed += sz;
                         evicted += 1;
                     }
@@ -431,7 +498,11 @@ impl State {
         db::refresh_thread(&self.db, channel, id).await.ok();
         db::record_data_action(
             &self.db,
-            if subscribed { "subscribe" } else { "unsubscribe" },
+            if subscribed {
+                "subscribe"
+            } else {
+                "unsubscribe"
+            },
             "thread",
             Some(channel),
             Some(id),
@@ -473,7 +544,10 @@ impl State {
     /// Mute / unmute a thread or channel (#55). Persists, updates the in-memory ingest filter, and
     /// audits. Existing rows are kept — mute only stops *future* ingest.
     async fn set_mute(&self, args: Value) -> Result<Value> {
-        let scope = args.get("scope").and_then(|v| v.as_str()).unwrap_or("thread");
+        let scope = args
+            .get("scope")
+            .and_then(|v| v.as_str())
+            .unwrap_or("thread");
         let channel = args
             .get("channel_id")
             .and_then(|v| v.as_str())
@@ -490,10 +564,9 @@ impl State {
                 }
             }
             "thread" => {
-                let id = args
-                    .get("id")
-                    .and_then(|v| v.as_str())
-                    .ok_or_else(|| anyhow!("set_mute requires id (thread root ts) for thread scope"))?;
+                let id = args.get("id").and_then(|v| v.as_str()).ok_or_else(|| {
+                    anyhow!("set_mute requires id (thread root ts) for thread scope")
+                })?;
                 db::set_thread_muted(&self.db, channel, id, muted).await?;
                 let mut set = self.muted_threads.write().await;
                 let key = (channel.to_string(), id.to_string());
@@ -527,7 +600,9 @@ impl State {
             .and_then(|v| v.as_str())
             .unwrap_or("thread");
         if scope != "thread" {
-            return Err(anyhow!("set_visibility currently supports only thread scope (#54)"));
+            return Err(anyhow!(
+                "set_visibility currently supports only thread scope (#54)"
+            ));
         }
         let channel = args
             .get("channel_id")
@@ -597,9 +672,16 @@ impl State {
         if n == 0 {
             return Err(anyhow!("no goal with id {id}"));
         }
-        db::record_data_action(&self.db, "update_goal", "goal", None, Some(&id.to_string()), "")
-            .await
-            .ok();
+        db::record_data_action(
+            &self.db,
+            "update_goal",
+            "goal",
+            None,
+            Some(&id.to_string()),
+            "",
+        )
+        .await
+        .ok();
         Ok(json!({ "ok": true, "id": id }))
     }
 
@@ -610,9 +692,16 @@ impl State {
             .and_then(|v| v.as_i64())
             .ok_or_else(|| anyhow!("delete_goal requires id"))?;
         let n = db::delete_goal(&self.db, id).await?;
-        db::record_data_action(&self.db, "delete_goal", "goal", None, Some(&id.to_string()), "")
-            .await
-            .ok();
+        db::record_data_action(
+            &self.db,
+            "delete_goal",
+            "goal",
+            None,
+            Some(&id.to_string()),
+            "",
+        )
+        .await
+        .ok();
         Ok(json!({ "ok": true, "deleted": n }))
     }
 
@@ -819,6 +908,8 @@ async fn main() -> Result<()> {
                     "download_file" => st.download_file(args).await,
                     // Channel-wide thread sweep (#32): fire-and-forget, results stream via ingest.
                     "scrape_channel_threads" => st.scrape_channel_threads(args).await,
+                    // Threads-page sweep: fire-and-forget, frames auto-subscribe on ingest.
+                    "scrape_threads_page" => st.scrape_threads_page(args).await,
                     // Navigate the live tab (#9): may scroll the sidebar to find the channel, so
                     // give it a longer budget than a plain DOM op.
                     "navigate" => {
@@ -1047,7 +1138,16 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
 
         // Store metrics (#69): counts + the SQLite file size.
         Inbound::QueryStats => match db::stats(&state.db).await {
-            Ok((messages, channels, threads, watched, files, files_downloaded, alerts, last_ingest_ts)) => {
+            Ok((
+                messages,
+                channels,
+                threads,
+                watched,
+                files,
+                files_downloaded,
+                alerts,
+                last_ingest_ts,
+            )) => {
                 let db_bytes = std::fs::metadata(slacker::db_path())
                     .map(|m| m.len())
                     .unwrap_or(0);
@@ -1138,7 +1238,9 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             }
             // A channel message that is itself a thread reply updates that thread's registry row (#30).
             if let Some(root) = m.thread_ts.as_deref() {
-                db::refresh_thread(&state.db, &m.channel_id, root).await.ok();
+                db::refresh_thread(&state.db, &m.channel_id, root)
+                    .await
+                    .ok();
             }
 
             let event = Event {
@@ -1151,7 +1253,12 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             };
             let pushes = fire_alerts(state, &event).await;
             if !pushes.is_empty() {
-                auto_follow(state, &m.channel_id, thread_root(m.thread_ts.as_deref(), &m.ts)).await;
+                auto_follow(
+                    state,
+                    &m.channel_id,
+                    thread_root(m.thread_ts.as_deref(), &m.ts),
+                )
+                .await;
             }
             pushes
         }
@@ -1208,6 +1315,13 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             db::refresh_thread(&state.db, &t.channel_id, &t.thread_ts)
                 .await
                 .ok();
+            // The aggregated Threads page only shows threads the user follows — mirror that as
+            // subscribed so the background re-scrape keeps them fresh.
+            if t.source.as_deref() == Some("threads_page") {
+                db::set_thread_subscribed(&state.db, &t.channel_id, &t.thread_ts, true)
+                    .await
+                    .ok();
+            }
             // Auto-follow if any reply tripped an alert (#31).
             if !pushes.is_empty() {
                 auto_follow(state, &t.channel_id, &t.thread_ts).await;
@@ -1252,7 +1366,9 @@ async fn auto_follow(state: &Arc<State>, channel_id: &str, root_ts: &str) {
     db::set_thread_subscribed(&state.db, channel_id, root_ts, true)
         .await
         .ok();
-    db::refresh_thread(&state.db, channel_id, root_ts).await.ok();
+    db::refresh_thread(&state.db, channel_id, root_ts)
+        .await
+        .ok();
 }
 
 /// Evaluate rules for an event, persist any matches, and return alert pushes.

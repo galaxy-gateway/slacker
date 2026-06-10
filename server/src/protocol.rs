@@ -139,6 +139,11 @@ pub struct IngestThread {
     pub thread_ts: String,
     #[serde(default)]
     pub replies: Vec<ThreadReply>,
+    /// Where the frame was scraped from. `"threads_page"` marks the aggregated Threads view,
+    /// which only shows threads the user follows — the daemon auto-subscribes those. Absent for
+    /// flexpane/channel scrapes (additive, so no PROTOCOL_VERSION bump).
+    #[serde(default)]
+    pub source: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]

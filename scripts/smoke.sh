@@ -31,6 +31,9 @@ ws.onopen = async () => {
   send('message', { channel_id: 'C123', channel_name: 'general', ts: '1717600000.001', user: 'alice', text: 'hello world', reactions: [{ emoji: 'wave', count: 2 }] });
   send('message', { channel_id: 'C123', channel_name: 'general', ts: '1717600001.002', user: 'bob', text: 'we should deploy now', reactions: [] });
   send('thread', { channel_id: 'C123', channel_name: 'general', thread_ts: '1717600001.002', replies: [{ ts: '1717600002.003', user: 'carol', text: 'deploy approved', reactions: [] }] });
+  // Threads-page frame: source marks it as scraped from the aggregated Threads view, which the
+  // daemon must auto-subscribe (the page only shows followed threads).
+  send('thread', { channel_id: 'C123', channel_name: 'general', thread_ts: '1717600010.004', source: 'threads_page', replies: [{ ts: '1717600010.004', user: 'dave', text: 'root msg', reactions: [] }, { ts: '1717600011.005', user: 'erin', text: 'a reply', reactions: [] }] });
 };
 let alerts = 0;
 ws.onmessage = e => { const m = JSON.parse(e.data); if (m.type === 'alert') { alerts++; console.log('ALERT:', m.data.summary); } };
@@ -45,6 +48,9 @@ MSGS=$(sqlite3 "$DB" "select count(*) from messages;")
 ALERTS=$(sqlite3 "$DB" "select count(*) from alerts;")
 [ "$MSGS" -ge 3 ] || { echo "FAIL: expected >=3 messages, got $MSGS"; exit 1; }
 [ "$ALERTS" -ge 2 ] || { echo "FAIL: expected >=2 alerts, got $ALERTS"; exit 1; }
+
+SUBSCRIBED=$(sqlite3 "$DB" "select subscribed from threads where channel_id='C123' and root_ts='1717600010.004';")
+[ "$SUBSCRIBED" = "1" ] || { echo "FAIL: threads_page frame not auto-subscribed (got '$SUBSCRIBED')"; exit 1; }
 
 echo "--- mcp read ---"
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_messages","arguments":{"query":"deploy"}}}' \

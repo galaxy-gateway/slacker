@@ -106,7 +106,10 @@ fn prompts_list() -> Value {
 // prompts/get for thread_digest: pull the thread from the DB and embed it in a digest prompt.
 async fn handle_prompt_get(db: &Db, id: Option<Value>, req: &Value) -> Value {
     let params = req.get("params");
-    let name = params.and_then(|p| p.get("name")).and_then(|v| v.as_str()).unwrap_or("");
+    let name = params
+        .and_then(|p| p.get("name"))
+        .and_then(|v| v.as_str())
+        .unwrap_or("");
     if name != "thread_digest" {
         return err(id, -32602, "unknown prompt");
     }
@@ -658,7 +661,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "navigate",
-            "description": "Navigate the live Slack tab to a channel (by id or name) and scroll to the newest messages so they get scraped (#9). Drives Slack's client-side routing — no reload. Use before get_channel_history/scrape_channel_threads when the channel is not already open. Note: this changes what the Slack tab is showing.",
+            "description": "Navigate the live Slack tab to a channel (by id or name) and scroll to the newest messages so they get scraped (#9). Pass channel 'threads' to open the built-in Threads page (aggregated followed-threads view). Drives Slack's client-side routing — no reload. Use before get_channel_history/scrape_channel_threads when the channel is not already open. Note: this changes what the Slack tab is showing.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -677,6 +680,17 @@ fn tool_defs() -> Value {
                     "channel": { "type": "string", "description": "channel id or name (must be the open channel)" }
                 },
                 "required": ["channel"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
+        },
+        {
+            "name": "scrape_threads_page",
+            "description": "Sweep Slack's built-in Threads page (the aggregated view of every thread you follow): navigates the live tab there, scrolls the whole list, and expands each thread's older replies in place. Fire-and-forget — threads stream into the DB as they render and are auto-subscribed (the page only shows followed threads). WARNING: navigates the live Slack tab and may clear the Threads unread badge. Returns { started, note }.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "max_scrolls": { "type": "integer", "description": "optional cap on list-scroll batches (default 300)" }
+                }
             },
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": true })
         },
@@ -1163,6 +1177,16 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             control::call("scrape_channel_threads", json!({ "channel_id": id })).await
         }
 
+        // Sweep the aggregated Threads page. Fire-and-forget on the daemon side; the extension
+        // navigates there itself, so no channel resolution is needed.
+        "scrape_threads_page" => {
+            let mut args = json!({});
+            if let Some(n) = i("max_scrolls") {
+                args = json!({ "max_scrolls": n });
+            }
+            control::call("scrape_threads_page", args).await
+        }
+
         // Download a file's bytes (#35). Resolve the url/name from the files table here (read side),
         // then relay to the daemon, which has the extension fetch it and writes it to disk.
         "download_file" => {
@@ -1229,7 +1253,9 @@ fn envelope<T: serde::Serialize>(items: Vec<T>, next_cursor: Option<String>) -> 
 async fn attach_files(db: &Db, rows: Vec<slacker::models::Message>) -> Vec<Value> {
     let mut out = Vec::with_capacity(rows.len());
     for m in rows {
-        let files = db::files_for(db, &m.channel_id, &m.ts).await.unwrap_or_default();
+        let files = db::files_for(db, &m.channel_id, &m.ts)
+            .await
+            .unwrap_or_default();
         let mut v = serde_json::to_value(&m).unwrap_or_else(|_| json!({}));
         if !files.is_empty() {
             if let Some(obj) = v.as_object_mut() {

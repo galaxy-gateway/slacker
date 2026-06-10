@@ -255,8 +255,16 @@
   }
 
   // Navigate the live Slack tab to a channel on command (agent-driven). Reuses the rotator's
-  // client-side nav + scroll-to-bottom so the newest messages render and get scraped.
+  // client-side nav + scroll-to-bottom so the newest messages render and get scraped. The special
+  // target "threads" opens the built-in Threads page (aggregated all-threads view) instead.
   async function navigate(a) {
+    if (a.channel_id === "threads" || a.name === "threads") {
+      const TP = globalThis.SlackerThreadsPage;
+      if (!TP) throw new Error("threads-page module not loaded");
+      const r = await TP.navigateToThreadsView();
+      if (!r.ok) throw new Error(r.reason || "navigation failed");
+      return { navigated: true, view: "threads_page" };
+    }
     const R = globalThis.SlackerRotator;
     if (!R) throw new Error("rotator module not loaded");
     const r = await R.navigateTo({ channel_id: a.channel_id, name: a.name });
@@ -278,6 +286,10 @@
         thread_ts: pane.thread_ts,
       };
     }
+    const TP = globalThis.SlackerThreadsPage;
+    if (TP && TP.isOpen()) {
+      return { kind: "threads_page" };
+    }
     const cid = T.parseChannelId();
     if (T.realChannelId(cid)) {
       return { kind: "channel", channel_id: cid, channel_name: T.channelName() };
@@ -292,6 +304,13 @@
     mark_read: markRead,
     scrape_thread: scrapeThread,
     scrape_channel_threads: scrapeChannelThreads,
+    // Sweep the aggregated Threads page (navigates there itself if needed). Fire-and-forget on
+    // the daemon side; THREAD frames stream through normal ingest as the sweep runs.
+    scrape_threads_page: (a) => {
+      const TP = globalThis.SlackerThreadsPage;
+      if (!TP) throw new Error("threads-page module not loaded");
+      return TP.backfill(a || {});
+    },
     navigate: navigate,
     current_view: currentView,
     search_slack: (a) => globalThis.SlackerSearch.run(a.query, a.limit),

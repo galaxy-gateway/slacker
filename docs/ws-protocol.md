@@ -33,12 +33,16 @@ no bytes (#34); `is_snippet` marks Slack code/text snippets.
 ```
 
 ### `thread`
-Replies scraped from the open thread pane. `thread_ts` is the root message ts. Each reply carries
-the same `files` metadata as a message (#34).
+Replies scraped from the open thread pane — or from the aggregated Threads page. `thread_ts` is the
+root message ts. Each reply carries the same `files` metadata as a message (#34). The optional
+`source` field (additive, no version bump) marks where the frame was scraped: `"threads_page"` means
+the built-in Threads view, which only shows threads the user follows — the daemon auto-subscribes
+those threads on ingest. Absent for flexpane/channel scrapes.
 ```json
 { "type": "thread", "data": {
   "channel_id": "C123", "channel_name": "general", "thread_ts": "1717600001.002",
-  "replies": [ { "ts": "1717600002.003", "user": "carol", "text": "deploy approved", "reactions": [], "files": [] } ]
+  "replies": [ { "ts": "1717600002.003", "user": "carol", "text": "deploy approved", "reactions": [], "files": [] } ],
+  "source": "threads_page"
 } }
 ```
 
@@ -154,6 +158,20 @@ frames stream back through normal ingest. The backfill control (`startBackfill` 
 daemon drives `scrape_thread` for every subscribed thread on a timer when `SLACKER_RESCRAPE_SECS`
 is set (off by default, since opening a thread marks it read in Slack), and on demand via the
 `scrape_thread` MCP tool.
+
+`scrape_threads_page` — `args: { max_scrolls? }` — sweeps the built-in **Threads page** (the
+aggregated view of every followed thread): navigates there via the sidebar item if needed, scrolls
+the whole list (older threads load downward), and clicks each thread's Show-more-replies control so
+older replies expand **in place** — no flexpane opening, so no per-thread read-marking beyond
+viewing the page (which can clear the Threads unread badge). Fire-and-forget from the daemon:
+`thread` frames stream back through normal ingest with `source: "threads_page"` and get
+auto-subscribed. Progress is reported to `chrome.storage.local.slackerThreadsBackfill`; the popup's
+Capture tab has a matching Backfill Threads page button (`startThreadsBackfill` /
+`stopThreadsBackfill` tab messages). The Threads view mounts at `/client/{TEAM}` with no channel
+slot in the URL, so detection is DOM-based (`[data-qa=threads_view]`); its virtual-list row ids
+encode `{CHANNEL_ID}-{ROOT_TS}(-{REPLY_TS})`, which is where channel attribution and `thread_ts`
+come from. `navigate` also accepts `channel_id`/`name` `"threads"` to open the view, and
+`current_view` reports `{ kind: "threads_page" }` when it is showing.
 
 `current_view` (#9) — `args: {}` — reports what the live tab is showing without mutating it: an open
 thread pane wins over the channel behind it. Replies `{ kind: thread, channel_id, channel_name,

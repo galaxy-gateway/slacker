@@ -35,6 +35,10 @@
   }
 
   function parseMessage(container) {
+    // The aggregated Threads page is owned by threads-page.js, which groups its rows into THREAD
+    // frames with the right thread_ts. Parsing them here would emit replies as fake roots
+    // (thread_ts: null) — skip the whole surface.
+    if (container.closest(S.threadsView)) return null;
     const ts = T.tsOf(container);
     if (!ts) return null;
     // Attribute to the message's own channel (from its permalink), not the page URL — aggregated
