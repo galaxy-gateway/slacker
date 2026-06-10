@@ -709,6 +709,91 @@ impl State {
         Ok(json!({ "ok": true, "deleted": n }))
     }
 
+    /// Triage one message (#83). Validates status before any write, upserts, audits scope=message.
+    async fn triage_message(&self, args: Value) -> Result<Value> {
+        let channel = args
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("triage_message requires channel_id"))?;
+        let ts = args
+            .get("ts")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("triage_message requires ts"))?;
+        let status = args
+            .get("status")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("triage_message requires status"))?
+            .parse::<slacker::models::TriageStatus>()
+            .map_err(|e| anyhow!(e))?;
+        let goal_id = args.get("goal_id").and_then(|v| v.as_i64());
+        let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+        db::upsert_triage(&self.db, channel, ts, status.as_str(), goal_id, reason, "").await?;
+        db::record_data_action(&self.db, "triage", "message", Some(channel), Some(ts), status.as_str())
+            .await
+            .ok();
+        Ok(json!({ "ok": true, "channel_id": channel, "ts": ts, "status": status.as_str() }))
+    }
+
+    /// Apply one triage decision to many messages (#83). Status validated once; capped at 200.
+    async fn bulk_triage(&self, args: Value) -> Result<Value> {
+        let status = args
+            .get("status")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("bulk_triage requires status"))?
+            .parse::<slacker::models::TriageStatus>()
+            .map_err(|e| anyhow!(e))?;
+        let goal_id = args.get("goal_id").and_then(|v| v.as_i64());
+        let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("");
+        let items = args
+            .get("items")
+            .and_then(|v| v.as_array())
+            .ok_or_else(|| anyhow!("bulk_triage requires items"))?;
+        if items.len() > 200 {
+            return Err(anyhow!("bulk_triage caps at 200 items, got {}", items.len()));
+        }
+        let mut n = 0u64;
+        for it in items {
+            let channel = it
+                .get("channel_id")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("each item needs channel_id"))?;
+            let ts = it
+                .get("ts")
+                .and_then(|v| v.as_str())
+                .ok_or_else(|| anyhow!("each item needs ts"))?;
+            db::upsert_triage(&self.db, channel, ts, status.as_str(), goal_id, reason, "").await?;
+            n += 1;
+        }
+        db::record_data_action(
+            &self.db,
+            "bulk_triage",
+            "message",
+            None,
+            None,
+            &format!("status={} n={n}", status.as_str()),
+        )
+        .await
+        .ok();
+        Ok(json!({ "ok": true, "count": n, "status": status.as_str() }))
+    }
+
+    /// Remove a message's triage decision (#83).
+    async fn untriage_message(&self, args: Value) -> Result<Value> {
+        let channel = args
+            .get("channel_id")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("untriage_message requires channel_id"))?;
+        let ts = args
+            .get("ts")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| anyhow!("untriage_message requires ts"))?;
+        let n = db::delete_triage(&self.db, channel, ts).await?;
+        db::record_data_action(&self.db, "untriage", "message", Some(channel), Some(ts), "")
+            .await
+            .ok();
+        Ok(json!({ "ok": true, "deleted": n }))
+    }
+
     /// Mark a thread seen (#33). MCP resolves the channel to an id and relays here via the control
     /// socket so the daemon stays the only writer.
     async fn mark_thread_seen(&self, args: Value) -> Result<Value> {
@@ -904,6 +989,10 @@ async fn main() -> Result<()> {
                     "add_goal" => st.add_goal(args).await,
                     "update_goal" => st.update_goal(args).await,
                     "delete_goal" => st.delete_goal(args).await,
+                    // Per-message triage (#83) — local-governance writes, audited as scope=message.
+                    "triage_message" => st.triage_message(args).await,
+                    "bulk_triage" => st.bulk_triage(args).await,
+                    "untriage_message" => st.untriage_message(args).await,
                     // Retention policy (#59) — read / write / run the auto-cleanup. Local.
                     "get_retention_config" => Ok(json!(db::get_retention_config(&st.db).await?)),
                     "set_retention_config" => st.set_retention_config(args).await,

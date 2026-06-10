@@ -647,6 +647,74 @@ fn tool_defs() -> Value {
             "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
         },
         {
+            "name": "triage_message",
+            "description": "Set a message's triage status (#83) so the decision persists and is made once. status: irrelevant | handled | needs_action | delegated | watching. Optionally bind it to a goal_id and note a reason. Upserts (latest wins). Local only — does not touch Slack.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "ts": { "type": "string", "description": "message ts (the per-message key)" },
+                    "status": { "type": "string", "enum": ["irrelevant", "handled", "needs_action", "delegated", "watching"] },
+                    "goal_id": { "type": "integer", "description": "goal that justified the call; omit for general" },
+                    "reason": { "type": "string", "default": "" }
+                },
+                "required": ["channel", "ts", "status"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "bulk_triage",
+            "description": "Apply one triage decision to many messages at once (#83) — the common case for sweeping a noisy channel. Max 200 items. status: irrelevant | handled | needs_action | delegated | watching. Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "description": "messages to triage",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "channel": { "type": "string" },
+                                "ts": { "type": "string" }
+                            },
+                            "required": ["channel", "ts"]
+                        }
+                    },
+                    "status": { "type": "string", "enum": ["irrelevant", "handled", "needs_action", "delegated", "watching"] },
+                    "goal_id": { "type": "integer" },
+                    "reason": { "type": "string", "default": "" }
+                },
+                "required": ["items", "status"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
+            "name": "untriage_message",
+            "description": "Remove a message's triage decision (#83), reversing it back to untriaged. Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "ts": { "type": "string" }
+                },
+                "required": ["channel", "ts"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
+        },
+        {
+            "name": "get_triage",
+            "description": "Read one message's current triage decision (#83): {status, goal_id, reason, decided_by, decided_at} or null if untriaged. Read-only, local.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "ts": { "type": "string" }
+                },
+                "required": ["channel", "ts"]
+            },
+            "annotations": read_only()
+        },
+        {
             "name": "search_slack",
             "description": "Org-wide search using Slack's OWN search (not just what Slacker has stored): drives the live Slack tab's search box and scrapes the result rows. Returns { query, count, results:[{channel, ts, user, text, permalink}] }. Needs a connected Slack tab; results are limited to what renders (virtualized). Note: this changes what the Slack tab is showing.",
             "inputSchema": {
@@ -1068,6 +1136,58 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
         "delete_goal" => {
             let id = i("id").ok_or_else(|| anyhow::anyhow!("id required"))?;
             control::call("delete_goal", json!({ "id": id })).await
+        }
+
+        // Per-message triage (#83). Reads resolve + go direct to SQLite; writes ride the control
+        // socket and are audited in data_actions (scope=message).
+        "triage_message" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let ts = s("ts").ok_or_else(|| anyhow::anyhow!("ts required"))?;
+            let status = s("status").ok_or_else(|| anyhow::anyhow!("status required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call(
+                "triage_message",
+                json!({ "channel_id": id, "ts": ts, "status": status, "goal_id": i("goal_id"), "reason": s("reason") }),
+            )
+            .await
+        }
+        "bulk_triage" => {
+            let status = s("status").ok_or_else(|| anyhow::anyhow!("status required"))?;
+            let items = args
+                .get("items")
+                .and_then(|v| v.as_array())
+                .ok_or_else(|| anyhow::anyhow!("items array required"))?;
+            // Resolve each channel to an id here (MCP owns name resolution), pass plain pairs down.
+            let mut resolved = Vec::with_capacity(items.len());
+            for it in items {
+                let ch = it
+                    .get("channel")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| anyhow::anyhow!("each item needs channel"))?;
+                let ts = it
+                    .get("ts")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| anyhow::anyhow!("each item needs ts"))?;
+                let id = db::resolve_channel(db, ch).await?.unwrap_or_else(|| ch.to_string());
+                resolved.push(json!({ "channel_id": id, "ts": ts }));
+            }
+            control::call(
+                "bulk_triage",
+                json!({ "items": resolved, "status": status, "goal_id": i("goal_id"), "reason": s("reason") }),
+            )
+            .await
+        }
+        "untriage_message" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let ts = s("ts").ok_or_else(|| anyhow::anyhow!("ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            control::call("untriage_message", json!({ "channel_id": id, "ts": ts })).await
+        }
+        "get_triage" => {
+            let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
+            let ts = s("ts").ok_or_else(|| anyhow::anyhow!("ts required"))?;
+            let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
+            Ok(json!(db::get_triage(db, &id, &ts).await?))
         }
 
         // Watch / unwatch a thread (#31). Local — relay set_subscribed to the daemon.

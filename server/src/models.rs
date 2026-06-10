@@ -258,3 +258,57 @@ pub struct Goal {
     pub created_at: i64,
     pub updated_at: i64,
 }
+
+/// Per-message triage decision (#83, Phase 8). One current row per message; history lives in the
+/// decision log (#84).
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct MessageTriage {
+    pub channel_id: String,
+    pub ts: String,
+    pub status: String,
+    pub goal_id: Option<i64>,
+    pub reason: String,
+    pub decided_by: String,
+    pub decided_at: i64,
+}
+
+/// Triage status enum (#83). Parsed from MCP input so unknown statuses are rejected before any
+/// write. Stored as its canonical snake_case string. `irrelevant` and `handled` are the ones the
+/// read tools (#85) exclude by default; the rest stay in the active view.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TriageStatus {
+    Irrelevant,
+    Handled,
+    NeedsAction,
+    Delegated,
+    Watching,
+}
+
+impl TriageStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            TriageStatus::Irrelevant => "irrelevant",
+            TriageStatus::Handled => "handled",
+            TriageStatus::NeedsAction => "needs_action",
+            TriageStatus::Delegated => "delegated",
+            TriageStatus::Watching => "watching",
+        }
+    }
+}
+
+impl std::str::FromStr for TriageStatus {
+    type Err = String;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            "irrelevant" => Ok(TriageStatus::Irrelevant),
+            "handled" => Ok(TriageStatus::Handled),
+            "needs_action" => Ok(TriageStatus::NeedsAction),
+            "delegated" => Ok(TriageStatus::Delegated),
+            "watching" => Ok(TriageStatus::Watching),
+            other => Err(format!(
+                "unknown triage status '{other}' (expected: irrelevant | handled | needs_action | delegated | watching)"
+            )),
+        }
+    }
+}

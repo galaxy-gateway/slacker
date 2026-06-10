@@ -6,6 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVER="$ROOT/server"
 DB="$(mktemp -t slacker-smoke.XXXXXX.db)"
+CTRL="$(mktemp -u -t slacker-smoke-ctrl.XXXXXX.sock)"  # isolate the control socket from a real daemon
 ADDR="127.0.0.1:8799"
 DAEMON="$SERVER/target/debug/slacker-daemon"
 MCP="$SERVER/target/debug/slacker-mcp"
@@ -15,9 +16,9 @@ command -v node >/dev/null    || { echo "node required"; exit 1; }
 command -v sqlite3 >/dev/null || { echo "sqlite3 required"; exit 1; }
 
 rm -f "$DB" "$DB-wal" "$DB-shm" 2>/dev/null || true
-SLACKER_DB="$DB" SLACKER_WS_ADDR="$ADDR" "$DAEMON" >/tmp/slacker-smoke.log 2>&1 &
+SLACKER_DB="$DB" SLACKER_WS_ADDR="$ADDR" SLACKER_CONTROL="$CTRL" "$DAEMON" >/tmp/slacker-smoke.log 2>&1 &
 DPID=$!
-trap 'kill $DPID 2>/dev/null || true; rm -f "$DB" "$DB-wal" "$DB-shm"' EXIT
+trap 'kill $DPID 2>/dev/null || true; rm -f "$DB" "$DB-wal" "$DB-shm" "$CTRL"' EXIT
 # Wait until the daemon actually listens — startup (DB open + migrations) can exceed a fixed
 # sleep, and a too-early client connect is refused and fails the whole run.
 PORT="${ADDR##*:}"
@@ -64,5 +65,12 @@ echo "--- mcp read ---"
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_messages","arguments":{"query":"deploy"}}}' \
   | SLACKER_DB="$DB" "$MCP" 2>/dev/null \
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s);const env=r.result.structuredContent;const n=env&&env.count;if(!(n>=2)){console.error("FAIL: mcp search returned",JSON.stringify(env));process.exit(1)}console.log("mcp search_messages(deploy):",n,"hits, next_cursor="+env.next_cursor)})'
+
+echo "--- triage round-trip (#83) ---"
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triage_message","arguments":{"channel":"C123","ts":"1717600001.002","status":"handled","reason":"smoke"}}}' \
+  | SLACKER_DB="$DB" SLACKER_CONTROL="$CTRL" "$MCP" 2>/dev/null >/dev/null
+TR=$(sqlite3 "$DB" "select status||'/'||reason from message_triage where channel_id='C123' and ts='1717600001.002';")
+[ "$TR" = "handled/smoke" ] || { echo "FAIL: triage expected handled/smoke, got '$TR'"; exit 1; }
+echo "triage round-trip: $TR"
 
 echo "PASS"

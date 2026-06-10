@@ -7,8 +7,8 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::{
-    Alert, AlertRule, Channel, ChannelSummary, Goal, Message, OutboundAction, ReactedMessage,
-    ThreadInfo, UserCount, WriteConfig,
+    Alert, AlertRule, Channel, ChannelSummary, Goal, Message, MessageTriage, OutboundAction,
+    ReactedMessage, ThreadInfo, UserCount, WriteConfig,
 };
 
 pub type Db = Pool<Sqlite>;
@@ -69,6 +69,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0008_governance.sql"),
         include_str!("../migrations/0009_mute.sql"),
         include_str!("../migrations/0010_goals.sql"),
+        include_str!("../migrations/0011_triage.sql"),
     ] {
         // Strip `--` line comments before splitting on ';' — otherwise a semicolon inside a comment
         // (e.g. "additive column; the loader …") splits a statement mid-way. None of our migrations
@@ -756,6 +757,62 @@ pub async fn delete_goal(db: &Db, id: i64) -> Result<u64> {
         .execute(db)
         .await?;
     Ok(res.rows_affected())
+}
+
+// --- Per-message triage (#83, Phase 8) ---
+
+/// Upsert one message's triage decision (latest wins). `status` must already be validated. Stamps
+/// decided_at to now.
+pub async fn upsert_triage(
+    db: &Db,
+    channel_id: &str,
+    ts: &str,
+    status: &str,
+    goal_id: Option<i64>,
+    reason: &str,
+    decided_by: &str,
+) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO message_triage (channel_id, ts, status, goal_id, reason, decided_by, decided_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, strftime('%s','now'))
+         ON CONFLICT(channel_id, ts) DO UPDATE SET
+            status     = excluded.status,
+            goal_id    = excluded.goal_id,
+            reason     = excluded.reason,
+            decided_by = excluded.decided_by,
+            decided_at = excluded.decided_at",
+    )
+    .bind(channel_id)
+    .bind(ts)
+    .bind(status)
+    .bind(goal_id)
+    .bind(reason)
+    .bind(decided_by)
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
+/// Delete one message's triage row (decision reversed); returns rows affected.
+pub async fn delete_triage(db: &Db, channel_id: &str, ts: &str) -> Result<u64> {
+    let res = sqlx::query("DELETE FROM message_triage WHERE channel_id = ?1 AND ts = ?2")
+        .bind(channel_id)
+        .bind(ts)
+        .execute(db)
+        .await?;
+    Ok(res.rows_affected())
+}
+
+/// One message's current triage row, or None if untriaged.
+pub async fn get_triage(db: &Db, channel_id: &str, ts: &str) -> Result<Option<MessageTriage>> {
+    Ok(sqlx::query_as::<_, MessageTriage>(
+        "SELECT channel_id, ts, status, goal_id, reason, decided_by, decided_at
+         FROM message_triage WHERE channel_id = ?1 AND ts = ?2",
+    )
+    .bind(channel_id)
+    .bind(ts)
+    .fetch_optional(db)
+    .await?)
 }
 
 // --- Hard purge (#56) ---

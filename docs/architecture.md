@@ -59,9 +59,17 @@ The semantic layer that lets an agent know what *matters*, built on top of the s
   `mute_thread` / `set_retention_policy`: they ride the control socket to the daemon (the sole
   writer) and are audited in `data_actions` with `scope='goal'`. Prefer `update_goal(enabled=false)`
   over `delete_goal` to soft-disable and keep history.
-- Still to land in Phase 8: per-message triage state (#83), the decision log (#84), triage-aware
-  read filtering (#85, the payoff), goal-scoped alert rules (#86), and the triage queue + cursor
-  (#87). See the issues for the design; ordering is goals → triage → filtering → queue → rules.
+- **Per-message triage (#83)** — `message_triage` (migration `0011_triage.sql`), one current row per
+  message keyed by `(channel_id, ts)`: `status` (irrelevant | handled | needs_action | delegated |
+  watching, validated via `models::TriageStatus` before any write), `goal_id` (the goal that
+  justified it, NULL = general), `reason`, `decided_by` (Phase 9 attribution), `decided_at`. A side
+  table, not columns on `messages`, so retention/`forget_thread` can wipe message rows without losing
+  judgement history. MCP tools: `triage_message` (upsert one), `bulk_triage` (one decision → many,
+  cap 200), `untriage_message` (reverse), `get_triage` (read). Writes ride the control socket, audited
+  in `data_actions` with `scope='message'`. Re-triaging upserts (latest wins).
+- Still to land in Phase 8: the decision log (#84), triage-aware read filtering (#85, the payoff),
+  goal-scoped alert rules (#86), and the triage queue + cursor (#87). See the issues for the design;
+  ordering is goals → triage → filtering → queue → rules.
 
 ## Lifecycle gotchas
 

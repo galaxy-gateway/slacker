@@ -616,3 +616,37 @@ async fn goal_registry_crud_roundtrips() {
     assert_eq!(db::delete_goal(&db, g1).await.unwrap(), 1);
     assert!(db::get_goal(&db, g1).await.unwrap().is_none());
 }
+
+#[tokio::test]
+async fn message_triage_upsert_get_delete() {
+    use std::str::FromStr;
+    let (_d, db) = fresh().await;
+
+    // Upsert a decision, read it back.
+    db::upsert_triage(&db, "C1", "1.0", "needs_action", Some(7), "ping me", "agent")
+        .await
+        .unwrap();
+    let t = db::get_triage(&db, "C1", "1.0").await.unwrap().unwrap();
+    assert_eq!(t.status, "needs_action");
+    assert_eq!(t.goal_id, Some(7));
+    assert_eq!(t.reason, "ping me");
+
+    // Re-triage overwrites (upsert on the PK), latest decision wins.
+    db::upsert_triage(&db, "C1", "1.0", "handled", None, "", "")
+        .await
+        .unwrap();
+    let t = db::get_triage(&db, "C1", "1.0").await.unwrap().unwrap();
+    assert_eq!(t.status, "handled");
+    assert_eq!(t.goal_id, None);
+
+    // Untriage removes the row.
+    assert_eq!(db::delete_triage(&db, "C1", "1.0").await.unwrap(), 1);
+    assert!(db::get_triage(&db, "C1", "1.0").await.unwrap().is_none());
+
+    // Status enum rejects unknown values (input validation guard).
+    assert!(slacker::models::TriageStatus::from_str("bogus").is_err());
+    assert_eq!(
+        slacker::models::TriageStatus::from_str("delegated").unwrap().as_str(),
+        "delegated"
+    );
+}
