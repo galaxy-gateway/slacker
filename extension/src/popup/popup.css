@@ -45,6 +45,12 @@ li .dm-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; 
 li button { background: none; color: #ff6b8a; border: 1px solid #3a3a3a; cursor: pointer; padding: 2px 6px; }
 li button.danger { color: #ff6b8a; border-color: #5a2030; }
 
+/* Data-management groups: Channels / DMs / Threads with quick links. */
+.dm-h { font-size: 11px; color: #9b9b9b; text-transform: uppercase; letter-spacing: 0.5px; margin: 10px 0 0; }
+li .dm-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+li .dm-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #9b9b9b; }
+li button.dm-open { color: #36c5f0; border-color: #2a4a5a; flex: none; }
+
 /* Rail badges (#74): glanceable per-tab state without opening the tab. */
 .rail button { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 /* State classes are namespaced is-* so they never collide with the global .warn/.danger banner

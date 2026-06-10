@@ -563,11 +563,34 @@ function refreshRotator() {
   );
 }
 
-// --- Data management (#57): mute / purge stored channels ---
-const dmList = document.getElementById("dm-list");
+// --- Data management (#57): mute / purge stored channels / DMs / threads ---
+const dmChannels = document.getElementById("dm-channels");
+const dmDms = document.getElementById("dm-dms");
+const dmThreads = document.getElementById("dm-threads");
+const dmEmpty = document.getElementById("dm-empty");
 
 function dataAction(action, args) {
   chrome.runtime.sendMessage({ cmd: "dataAction", action, args }, () => void chrome.runtime.lastError);
+}
+
+// Quick link: open an /archives/ permalink in a Slack tab (focused; created if none). Slack web
+// routes archives URLs into the client — a channel id opens the channel, a message permalink with
+// thread_ts opens the thread pane. Avoid the pinned rotator tab so a click never hijacks the
+// background driver.
+function openInSlack(archivesPath) {
+  const url = "https://app.slack.com/archives/" + archivesPath;
+  chrome.storage.local.get(["slackerRotatorPinnedTabId"], (r) => {
+    chrome.tabs.query({ url: ["https://app.slack.com/*", "https://*.slack.com/*"] }, (tabs) => {
+      const t =
+        (tabs || []).find((x) => x.id !== r.slackerRotatorPinnedTabId) || null;
+      if (t) {
+        chrome.tabs.update(t.id, { url, active: true });
+        chrome.windows.update(t.windowId, { focused: true });
+      } else {
+        chrome.tabs.create({ url });
+      }
+    });
+  });
 }
 
 // --- Watched-thread auto re-scrape ---
@@ -594,43 +617,95 @@ function mkBtn(text, onClick, cls) {
   return b;
 }
 
+// One list row: optional ↗ quick link, a (possibly two-line) label, then action buttons.
+function dmRow({ link, title, sub, buttons }) {
+  const li = document.createElement("li");
+  if (link) li.appendChild(mkBtn("↗", () => openInSlack(link), "dm-open"));
+  const name = document.createElement("span");
+  name.className = "dm-name";
+  const t = document.createElement("div");
+  t.className = "dm-title";
+  t.textContent = title;
+  t.title = title;
+  name.appendChild(t);
+  if (sub) {
+    const s = document.createElement("div");
+    s.className = "dm-sub";
+    s.textContent = sub;
+    name.appendChild(s);
+  }
+  li.appendChild(name);
+  (buttons || []).forEach((b) => li.appendChild(b));
+  return li;
+}
+
+function channelRow(c) {
+  return dmRow({
+    link: c.id,
+    title: c.name || c.id,
+    buttons: [
+      mkBtn("mute", () => dataAction("set_mute", { scope: "channel", channel_id: c.id, muted: true })),
+      mkBtn("unmute", () => dataAction("set_mute", { scope: "channel", channel_id: c.id, muted: false })),
+      mkBtn(
+        "purge",
+        () => {
+          if (window.confirm("Delete ALL stored data for " + (c.name || c.id) + "? This cannot be undone.")) {
+            dataAction("forget", { scope: "channel", channel_id: c.id });
+          }
+        },
+        "danger"
+      ),
+    ],
+  });
+}
+
+function threadRow(t, channelNames) {
+  const title = t.title || "(thread " + t.root_ts + ")";
+  const chan = t.channel_name || channelNames[t.channel_id] || t.channel_id;
+  const targs = { scope: "thread", channel_id: t.channel_id, id: t.root_ts };
+  return dmRow({
+    // A message permalink with thread_ts opens the thread pane in the client.
+    link: t.channel_id + "/p" + t.root_ts.replace(".", "") + "?thread_ts=" + t.root_ts + "&cid=" + t.channel_id,
+    title,
+    sub: "in " + chan,
+    buttons: [
+      mkBtn("mute", () => dataAction("set_mute", Object.assign({ muted: true }, targs))),
+      mkBtn("unmute", () => dataAction("set_mute", Object.assign({ muted: false }, targs))),
+      mkBtn(
+        "purge",
+        () => {
+          if (window.confirm("Delete this stored thread (" + title.slice(0, 40) + ")? This cannot be undone.")) {
+            dataAction("forget", targs);
+          }
+        },
+        "danger"
+      ),
+    ],
+  });
+}
+
+function fillGroup(ul, rows) {
+  ul.innerHTML = "";
+  rows.forEach((r) => ul.appendChild(r));
+  const h = document.getElementById(ul.id.replace("dm-", "dm-h-"));
+  if (h) h.hidden = !rows.length;
+  ul.hidden = !rows.length;
+}
+
 function refreshDataMgmt() {
-  chrome.storage.local.get(["slackerSeenChannels"], (r) => {
-    const map = r.slackerSeenChannels || {};
-    const chans = Object.values(map).sort((a, b) => (b.seen || 0) - (a.seen || 0));
-    dmList.innerHTML = "";
-    if (!chans.length) {
-      const li = document.createElement("li");
-      li.className = "muted";
-      li.textContent = "no channels seen yet";
-      dmList.appendChild(li);
-      return;
-    }
+  chrome.storage.local.get(["slackerSeenChannels", "slackerSeenThreads"], (r) => {
+    const bySeen = (a, b) => (b.seen || 0) - (a.seen || 0);
+    const chans = Object.values(r.slackerSeenChannels || {}).sort(bySeen);
+    const threads = Object.values(r.slackerSeenThreads || {}).sort(bySeen);
+    const channelNames = {};
     chans.forEach((c) => {
-      const li = document.createElement("li");
-      const name = document.createElement("span");
-      name.className = "dm-name";
-      name.textContent = c.name || c.id;
-      li.appendChild(name);
-      li.appendChild(
-        mkBtn("mute", () => dataAction("set_mute", { scope: "channel", channel_id: c.id, muted: true }))
-      );
-      li.appendChild(
-        mkBtn("unmute", () => dataAction("set_mute", { scope: "channel", channel_id: c.id, muted: false }))
-      );
-      li.appendChild(
-        mkBtn(
-          "purge",
-          () => {
-            if (window.confirm("Delete ALL stored data for " + (c.name || c.id) + "? This cannot be undone.")) {
-              dataAction("forget", { scope: "channel", channel_id: c.id });
-            }
-          },
-          "danger"
-        )
-      );
-      dmList.appendChild(li);
+      if (c.name) channelNames[c.id] = c.name;
     });
+    // DM ids are D-prefixed; C (public/private) and G (legacy group) are channels.
+    fillGroup(dmChannels, chans.filter((c) => !/^D/.test(c.id)).map(channelRow));
+    fillGroup(dmDms, chans.filter((c) => /^D/.test(c.id)).map(channelRow));
+    fillGroup(dmThreads, threads.map((t) => threadRow(t, channelNames)));
+    dmEmpty.hidden = !!(chans.length || threads.length);
   });
 }
 

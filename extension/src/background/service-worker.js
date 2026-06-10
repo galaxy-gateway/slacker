@@ -249,11 +249,49 @@ function recordSeenChannel(id, name) {
   chrome.storage.local.set({ slackerSeenChannels: seenChannels });
 }
 
+// Threads Slacker has seen, for the popup data-management list — keyed `${channel_id}:${root_ts}`,
+// titled by the root message's text so the list shows something readable instead of a raw ts.
+// Bounded to the most recent 100 by last-seen.
+let seenThreads = {};
+chrome.storage.local.get(["slackerSeenThreads"], (r) => {
+  seenThreads = r.slackerSeenThreads || {};
+});
+function recordSeenThread(d) {
+  if (!d || !d.channel_id || !d.thread_ts) return;
+  const key = `${d.channel_id}:${d.thread_ts}`;
+  const root = (d.replies && d.replies[0] && d.replies[0].text) || "";
+  const title = root.replace(/\s+/g, " ").trim().slice(0, 80);
+  const prev = seenThreads[key];
+  const name = d.channel_name || (prev && prev.channel_name) || "";
+  if (prev && prev.title === title && prev.channel_name === name) {
+    prev.seen = Date.now();
+    return; // unchanged — skip the storage write
+  }
+  seenThreads[key] = {
+    channel_id: d.channel_id,
+    channel_name: name,
+    root_ts: d.thread_ts,
+    title: title || (prev && prev.title) || "",
+    seen: Date.now(),
+  };
+  const keys = Object.keys(seenThreads);
+  if (keys.length > 100) {
+    keys.sort((a, b) => (seenThreads[a].seen || 0) - (seenThreads[b].seen || 0));
+    keys.slice(0, keys.length - 100).forEach((k) => delete seenThreads[k]);
+  }
+  chrome.storage.local.set({ slackerSeenThreads: seenThreads });
+}
+
 // Messages from content scripts -> forward to daemon.
 chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
   if (payload && payload.type) {
     if (payload.type === P.MESSAGE && payload.data) {
       recordSeenChannel(payload.data.channel_id, payload.data.channel_name);
+    }
+    if (payload.type === P.THREAD && payload.data) {
+      // A channel may surface only via its threads (e.g. the Threads page) — record both.
+      recordSeenChannel(payload.data.channel_id, payload.data.channel_name);
+      recordSeenThread(payload.data);
     }
     enqueue(payload);
   }
