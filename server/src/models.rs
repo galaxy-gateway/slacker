@@ -242,6 +242,10 @@ pub struct OutboundAction {
     pub text: Option<String>,
     pub status: String,
     pub reason: String,
+    /// Attribution (#88): friendly agent name (SLACKER_AGENT_NAME) and per-process session id of
+    /// the caller. Both empty on pre-attribution rows.
+    pub agent: String,
+    pub session_id: String,
     pub created_at: i64,
 }
 

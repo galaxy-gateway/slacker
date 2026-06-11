@@ -105,6 +105,23 @@ The semantic layer that lets an agent know what *matters*, built on top of the s
 - Still to land in Phase 8: goal-scoped alert rules (#86) — `get_triage_queue` gains a `goal_id`
   filter once alerts carry one. See the issue for the design.
 
+## Unattended autonomy & write governance (Phase 9)
+
+- **Agent attribution (#88)** — every audit row answers *who*. `slacker-mcp` generates a session id
+  at startup (`mcp-<pid>-<epoch>`) and reads an optional friendly agent name from
+  `SLACKER_AGENT_NAME`; both ride every control-socket request as top-level fields
+  (`control::Identity`) and the daemon stamps them into `outbound_actions` / `data_actions`
+  (migration `0013_attribution.sql`: `agent`, `session_id` columns, empty on pre-attribution rows)
+  and into `message_triage.decided_by` / `agent_decisions.decided_by` (agent name if set, else
+  session id — `Identity::label()`). Non-MCP callers get fixed labels: popup-driven data actions
+  stamp `agent='popup'`, the daemon's own retention timer stamps `agent='daemon'`. Identity is
+  audit-only — never trusted for authorization. The #87 triage cursor defaults its agent label to
+  `SLACKER_AGENT_NAME` when set (never the session id — cursors must survive across runs), so two
+  named agents automatically keep separate cursors. Surfacing: `list_outbound_actions` returns the
+  new fields and takes an `agent` filter. Register one MCP entry per agent persona, e.g.
+  `claude mcp add slacker --env SLACKER_AGENT_NAME=interactive -- <bin>` vs a `triage-cron`
+  registration, and identical actions stay distinguishable in the audit log.
+
 ## Lifecycle gotchas
 
 - **MV3 service-worker termination.** The SW is killed after ~30s idle. We mitigate with

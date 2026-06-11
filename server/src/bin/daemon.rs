@@ -280,7 +280,7 @@ impl State {
     /// Hard purge (#56): delete a scope's rows and unlink its downloaded file blobs, or — with
     /// files_only — just remove the blobs and keep re-downloadable metadata. `dry_run` reports what
     /// would go without deleting. Local governance: no Slack contact, audited in `data_actions`.
-    async fn forget(&self, args: Value) -> Result<Value> {
+    async fn forget(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let scope = args
             .get("scope")
             .and_then(|v| v.as_str())
@@ -342,6 +342,7 @@ impl State {
                 Some(channel),
                 Some(id),
                 &format!("blobs={blobs_removed} bytes={bytes_freed}"),
+                ident,
             )
             .await
             .ok();
@@ -379,6 +380,7 @@ impl State {
                     "msgs={} files={} bytes={}",
                     deleted.messages, deleted.files, bytes_freed
                 ),
+                ident,
             )
             .await
             .ok();
@@ -400,7 +402,7 @@ impl State {
 
     /// One retention pass (#59): age-purge old messages, then LRU-evict downloaded file blobs over
     /// the byte cap (keeping metadata). No-op when both bounds are 0. Audited; logs what it dropped.
-    async fn retention_sweep(&self) -> Value {
+    async fn retention_sweep(&self, ident: &control::Identity) -> Value {
         let cfg = db::get_retention_config(&self.db).await.unwrap_or_default();
         let mut report = json!({ "ran": true });
 
@@ -418,6 +420,7 @@ impl State {
                             "days={} msgs={} files={}",
                             cfg.max_age_days, counts.messages, counts.files
                         ),
+                        ident,
                     )
                     .await
                     .ok();
@@ -473,6 +476,7 @@ impl State {
                     None,
                     None,
                     &format!("cap={cap} freed={freed} evicted={evicted}"),
+                    ident,
                 )
                 .await
                 .ok();
@@ -485,7 +489,7 @@ impl State {
 
     /// Subscribe / unsubscribe a thread (#31 work-list) from the UI or MCP — "watch this thread".
     /// Audited as a governance action; the re-scrape sweep then keeps it captured.
-    async fn set_subscribed(&self, args: Value) -> Result<Value> {
+    async fn set_subscribed(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let channel = args
             .get("channel_id")
             .and_then(|v| v.as_str())
@@ -511,6 +515,7 @@ impl State {
             Some(channel),
             Some(id),
             "",
+            ident,
         )
         .await
         .ok();
@@ -547,7 +552,7 @@ impl State {
 
     /// Mute / unmute a thread or channel (#55). Persists, updates the in-memory ingest filter, and
     /// audits. Existing rows are kept — mute only stops *future* ingest.
-    async fn set_mute(&self, args: Value) -> Result<Value> {
+    async fn set_mute(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let scope = args
             .get("scope")
             .and_then(|v| v.as_str())
@@ -590,6 +595,7 @@ impl State {
             Some(channel),
             target,
             "",
+            ident,
         )
         .await
         .ok();
@@ -598,7 +604,7 @@ impl State {
 
     /// Soft-exclude / re-include a thread (#54). Local governance — never touches Slack, so it does
     /// not go through the write-gate; it is audited in `data_actions`. The daemon stays sole writer.
-    async fn set_visibility(&self, args: Value) -> Result<Value> {
+    async fn set_visibility(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let scope = args
             .get("scope")
             .and_then(|v| v.as_str())
@@ -628,6 +634,7 @@ impl State {
             Some(channel),
             Some(id),
             "",
+            ident,
         )
         .await
         .ok();
@@ -635,7 +642,7 @@ impl State {
     }
 
     /// Add a goal (#82). Local-governance write, audited as scope=goal.
-    async fn add_goal(&self, args: Value) -> Result<Value> {
+    async fn add_goal(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let title = args
             .get("title")
             .and_then(|v| v.as_str())
@@ -653,6 +660,7 @@ impl State {
             None,
             Some(&id.to_string()),
             &format!("title={title}"),
+            ident,
         )
         .await
         .ok();
@@ -660,7 +668,7 @@ impl State {
     }
 
     /// Update a goal (#82). Omitted fields are left unchanged. Local-governance write.
-    async fn update_goal(&self, args: Value) -> Result<Value> {
+    async fn update_goal(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let id = args
             .get("id")
             .and_then(|v| v.as_i64())
@@ -683,6 +691,7 @@ impl State {
             None,
             Some(&id.to_string()),
             "",
+            ident,
         )
         .await
         .ok();
@@ -690,7 +699,7 @@ impl State {
     }
 
     /// Hard-delete a goal (#82). Local-governance write.
-    async fn delete_goal(&self, args: Value) -> Result<Value> {
+    async fn delete_goal(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let id = args
             .get("id")
             .and_then(|v| v.as_i64())
@@ -703,6 +712,7 @@ impl State {
             None,
             Some(&id.to_string()),
             "",
+            ident,
         )
         .await
         .ok();
@@ -710,7 +720,7 @@ impl State {
     }
 
     /// Triage one message (#83). Validates status before any write, upserts, audits scope=message.
-    async fn triage_message(&self, args: Value) -> Result<Value> {
+    async fn triage_message(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let channel = args
             .get("channel_id")
             .and_then(|v| v.as_str())
@@ -727,7 +737,16 @@ impl State {
             .map_err(|e| anyhow!(e))?;
         let goal_id = args.get("goal_id").and_then(|v| v.as_i64());
         let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("");
-        db::upsert_triage(&self.db, channel, ts, status.as_str(), goal_id, reason, "").await?;
+        db::upsert_triage(
+            &self.db,
+            channel,
+            ts,
+            status.as_str(),
+            goal_id,
+            reason,
+            ident.label(),
+        )
+        .await?;
         db::record_data_action(
             &self.db,
             "triage",
@@ -735,6 +754,7 @@ impl State {
             Some(channel),
             Some(ts),
             status.as_str(),
+            ident,
         )
         .await
         .ok();
@@ -746,7 +766,7 @@ impl State {
             goal_id,
             &format!("triaged_{}", status.as_str()),
             reason,
-            "",
+            ident.label(),
         )
         .await
         .ok();
@@ -754,7 +774,7 @@ impl State {
     }
 
     /// Apply one triage decision to many messages (#83). Status validated once; capped at 200.
-    async fn bulk_triage(&self, args: Value) -> Result<Value> {
+    async fn bulk_triage(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let status = args
             .get("status")
             .and_then(|v| v.as_str())
@@ -783,7 +803,16 @@ impl State {
                 .get("ts")
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("each item needs ts"))?;
-            db::upsert_triage(&self.db, channel, ts, status.as_str(), goal_id, reason, "").await?;
+            db::upsert_triage(
+                &self.db,
+                channel,
+                ts,
+                status.as_str(),
+                goal_id,
+                reason,
+                ident.label(),
+            )
+            .await?;
             db::insert_decision(
                 &self.db,
                 channel,
@@ -791,7 +820,7 @@ impl State {
                 goal_id,
                 &format!("triaged_{}", status.as_str()),
                 reason,
-                "",
+                ident.label(),
             )
             .await
             .ok();
@@ -804,6 +833,7 @@ impl State {
             None,
             None,
             &format!("status={} n={n}", status.as_str()),
+            ident,
         )
         .await
         .ok();
@@ -811,7 +841,7 @@ impl State {
     }
 
     /// Remove a message's triage decision (#83).
-    async fn untriage_message(&self, args: Value) -> Result<Value> {
+    async fn untriage_message(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let channel = args
             .get("channel_id")
             .and_then(|v| v.as_str())
@@ -821,9 +851,17 @@ impl State {
             .and_then(|v| v.as_str())
             .ok_or_else(|| anyhow!("untriage_message requires ts"))?;
         let n = db::delete_triage(&self.db, channel, ts).await?;
-        db::record_data_action(&self.db, "untriage", "message", Some(channel), Some(ts), "")
-            .await
-            .ok();
+        db::record_data_action(
+            &self.db,
+            "untriage",
+            "message",
+            Some(channel),
+            Some(ts),
+            "",
+            ident,
+        )
+        .await
+        .ok();
         db::insert_decision(&self.db, channel, ts, None, "untriaged", "", "")
             .await
             .ok();
@@ -832,11 +870,17 @@ impl State {
 
     /// Advance an agent's triage cursor (#87). Pure DB write (settings row), audited in
     /// data_actions. The agent advances it explicitly after draining the queue — never auto.
-    async fn set_cursor(&self, args: Value) -> Result<Value> {
-        let agent = args
-            .get("agent")
-            .and_then(|v| v.as_str())
-            .unwrap_or("default");
+    async fn set_cursor(&self, args: Value, ident: &control::Identity) -> Result<Value> {
+        // Explicit arg wins; else the caller's agent name (#88); else the shared default label.
+        // Never the session id — a cursor must survive across runs of the same agent.
+        let agent =
+            args.get("agent")
+                .and_then(|v| v.as_str())
+                .unwrap_or(if ident.agent.is_empty() {
+                    "default"
+                } else {
+                    &ident.agent
+                });
         let ingested_at = args
             .get("ingested_at")
             .and_then(|v| v.as_i64())
@@ -849,6 +893,7 @@ impl State {
             None,
             Some(agent),
             &format!("ingested_at={ingested_at}"),
+            ident,
         )
         .await
         .ok();
@@ -871,7 +916,7 @@ impl State {
     }
 
     /// Preview-only (#22): run the gate, record the outcome, return the Decision. Sends nothing.
-    async fn write_preflight(&self, args: Value) -> Result<Value> {
+    async fn write_preflight(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let (action, channel, text) = write_args(&args)?;
         let decision = self.evaluate_write(&channel, &text).await?;
         db::record_outbound(
@@ -881,6 +926,7 @@ impl State {
             Some(&text),
             decision.status,
             &decision.reason,
+            ident,
         )
         .await?;
         Ok(json!({
@@ -893,7 +939,7 @@ impl State {
 
     /// Gate, then relay an actual write to the extension (#23/#24). The gate is authoritative here,
     /// so MCP cannot bypass it. Every outcome is recorded in the audit log.
-    async fn execute_write(&self, mut args: Value) -> Result<Value> {
+    async fn execute_write(&self, mut args: Value, ident: &control::Identity) -> Result<Value> {
         let (action, channel, text) = write_args(&args)?;
         let decision = self.evaluate_write(&channel, &text).await?;
 
@@ -905,6 +951,7 @@ impl State {
                 Some(&text),
                 "blocked",
                 &decision.reason,
+                ident,
             )
             .await?;
             return Ok(
@@ -919,6 +966,7 @@ impl State {
                 Some(&text),
                 "dry_run",
                 &decision.reason,
+                ident,
             )
             .await?;
             return Ok(json!({
@@ -953,6 +1001,7 @@ impl State {
                     Some(&text),
                     "sent",
                     "delivered to extension",
+                    ident,
                 )
                 .await?;
                 // Optional decision-log row (#84): when the caller passed a reason, record the
@@ -978,7 +1027,7 @@ impl State {
                     } else {
                         "replied"
                     };
-                    db::insert_decision(&self.db, &cid, ts, None, act, reason, "")
+                    db::insert_decision(&self.db, &cid, ts, None, act, reason, ident.label())
                         .await
                         .ok();
                 }
@@ -992,6 +1041,7 @@ impl State {
                     Some(&text),
                     "failed",
                     &e.to_string(),
+                    ident,
                 )
                 .await?;
                 Ok(json!({ "sent": false, "status": "failed", "error": e.to_string() }))
@@ -1052,41 +1102,41 @@ async fn main() -> Result<()> {
     // Control socket (#10): let slacker-mcp trigger relayed commands.
     {
         let st = state.clone();
-        let handler: control::Handler = Arc::new(move |action, args| {
+        let handler: control::Handler = Arc::new(move |action, args, ident| {
             let st = st.clone();
             let fut: BoxFuture<'static, Result<Value>> = Box::pin(async move {
                 match action.as_str() {
                     // Safety gate (#22) — server-side, never touches the extension.
-                    "write_preflight" => st.write_preflight(args).await,
+                    "write_preflight" => st.write_preflight(args, &ident).await,
                     // Gated write: gate -> relay -> audit (#23/#24).
-                    "write" => st.execute_write(args).await,
+                    "write" => st.execute_write(args, &ident).await,
                     // Thread seen-marker (#33) — a pure DB write, never touches the extension.
                     "mark_thread_seen" => st.mark_thread_seen(args).await,
                     // Soft exclude / include (#54) — local governance, pure DB write.
-                    "set_visibility" => st.set_visibility(args).await,
+                    "set_visibility" => st.set_visibility(args, &ident).await,
                     // Watch / unwatch a thread (subscribe) from UI or MCP.
-                    "set_subscribed" => st.set_subscribed(args).await,
+                    "set_subscribed" => st.set_subscribed(args, &ident).await,
                     // Background re-scrape policy for watched threads (popup-driven).
                     "set_rescrape" => st.set_rescrape_config(args).await,
                     "get_rescrape_config" => Ok(json!(db::get_rescrape_config(&st.db).await?)),
                     // Hard purge (#56) — delete rows + unlink blobs, or files-only. Local.
-                    "forget" => st.forget(args).await,
+                    "forget" => st.forget(args, &ident).await,
                     // Mute / unmute (#55) — stop ingest for a thread/channel. Local.
-                    "set_mute" => st.set_mute(args).await,
+                    "set_mute" => st.set_mute(args, &ident).await,
                     // Goal registry (#82) — local-governance writes, audited as scope=goal.
-                    "add_goal" => st.add_goal(args).await,
-                    "update_goal" => st.update_goal(args).await,
-                    "delete_goal" => st.delete_goal(args).await,
+                    "add_goal" => st.add_goal(args, &ident).await,
+                    "update_goal" => st.update_goal(args, &ident).await,
+                    "delete_goal" => st.delete_goal(args, &ident).await,
                     // Per-message triage (#83) — local-governance writes, audited as scope=message.
-                    "triage_message" => st.triage_message(args).await,
-                    "bulk_triage" => st.bulk_triage(args).await,
-                    "untriage_message" => st.untriage_message(args).await,
+                    "triage_message" => st.triage_message(args, &ident).await,
+                    "bulk_triage" => st.bulk_triage(args, &ident).await,
+                    "untriage_message" => st.untriage_message(args, &ident).await,
                     // Per-agent triage cursor (#87) — pure DB write, audited.
-                    "set_cursor" => st.set_cursor(args).await,
+                    "set_cursor" => st.set_cursor(args, &ident).await,
                     // Retention policy (#59) — read / write / run the auto-cleanup. Local.
                     "get_retention_config" => Ok(json!(db::get_retention_config(&st.db).await?)),
                     "set_retention_config" => st.set_retention_config(args).await,
-                    "run_retention" => Ok(st.retention_sweep().await),
+                    "run_retention" => Ok(st.retention_sweep(&ident).await),
                     // File download (#35): relay fetch to the extension, then write bytes to disk.
                     "download_file" => st.download_file(args).await,
                     // Channel-wide thread sweep (#32): fire-and-forget, results stream via ingest.
@@ -1157,9 +1207,14 @@ async fn main() -> Result<()> {
         tokio::spawn(async move {
             let mut tick = tokio::time::interval(Duration::from_secs(secs.max(60)));
             tick.tick().await; // skip the immediate first tick
+                               // Attribution (#88): the timer is the daemon acting on its own schedule.
+            let ident = control::Identity {
+                agent: "daemon".into(),
+                session_id: String::new(),
+            };
             loop {
                 tick.tick().await;
-                st.retention_sweep().await;
+                st.retention_sweep(&ident).await;
             }
         });
     }
@@ -1292,13 +1347,18 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
         }
 
         // Governance action from the popup (#57) — same handlers MCP reaches via the control socket.
+        // Attribution (#88): the popup is the human clicking, not an MCP session.
         Inbound::DataAction(d) => {
+            let ident = control::Identity {
+                agent: "popup".into(),
+                session_id: String::new(),
+            };
             let res = match d.action.as_str() {
-                "set_mute" => state.set_mute(d.args).await,
-                "set_visibility" => state.set_visibility(d.args).await,
-                "set_subscribed" => state.set_subscribed(d.args).await,
+                "set_mute" => state.set_mute(d.args, &ident).await,
+                "set_visibility" => state.set_visibility(d.args, &ident).await,
+                "set_subscribed" => state.set_subscribed(d.args, &ident).await,
                 "set_rescrape" => state.set_rescrape_config(d.args).await,
-                "forget" => state.forget(d.args).await,
+                "forget" => state.forget(d.args, &ident).await,
                 other => Err(anyhow!("unknown data_action: {other}")),
             };
             if let Err(e) = res {

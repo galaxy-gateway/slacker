@@ -46,7 +46,7 @@ Put these in `~/.sqliterc` to make them the default.
 | `alerts` | `rule_id`, `channel_id`, `ts`, `summary`, `matched_at`, `acknowledged` | `matched_at` = unix epoch seconds |
 | `messages_fts` | `text` (FTS5 virtual table) | full-text index over `messages.text`, kept in sync by triggers; query with `MATCH`. Falls back to `LIKE` if FTS5 is unavailable |
 | `settings` | `key`, `value` | key/value; `write_config` holds the write policy as JSON (#22); `triage_cursor:<agent>` rows hold each agent's drained-up-to `ingested_at` watermark (#87) |
-| `outbound_actions` | `action`, `channel`, `text`, `status`, `reason`, `created_at` | append-only audit log of write attempts (proposed/dry_run/sent/blocked) |
+| `outbound_actions` | `action`, `channel`, `text`, `status`, `reason`, `agent`, `session_id`, `created_at` | append-only audit log of write attempts (proposed/dry_run/sent/blocked); `agent`/`session_id` say who (#88, empty pre-attribution) |
 
 ### Timestamp notes
 

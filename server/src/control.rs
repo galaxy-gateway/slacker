@@ -15,9 +15,49 @@ use serde_json::{json, Value};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{UnixListener, UnixStream};
 
-/// Async handler the daemon supplies: `(action, args) -> data`. Kept generic so this module does
-/// not depend on the daemon binary's `State` type.
-pub type Handler = Arc<dyn Fn(String, Value) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
+/// Who is asking (#88): the per-session id `slacker-mcp` generates at startup plus the optional
+/// friendly agent name from `SLACKER_AGENT_NAME`. Travels as top-level fields on every control
+/// request; the daemon stamps it into audit rows (`outbound_actions`, `data_actions`,
+/// `decided_by`). Both empty for pre-attribution callers — never trusted for authz, audit only.
+#[derive(Debug, Clone, Default)]
+pub struct Identity {
+    pub agent: String,
+    pub session_id: String,
+}
+
+impl Identity {
+    /// The attribution label audit rows carry: the friendly agent name when set, else the session
+    /// id (a session id is still distinguishable, just not stable across runs).
+    pub fn label(&self) -> &str {
+        if self.agent.is_empty() {
+            &self.session_id
+        } else {
+            &self.agent
+        }
+    }
+}
+
+/// This process's identity as a control-socket client (#88). The session id is stable for the
+/// process lifetime (`mcp-<pid>-<epoch>`); the agent name comes from `SLACKER_AGENT_NAME`.
+pub fn client_identity() -> Identity {
+    static SESSION_ID: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let session_id = SESSION_ID.get_or_init(|| {
+        let epoch = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        format!("mcp-{}-{}", std::process::id(), epoch)
+    });
+    Identity {
+        agent: std::env::var("SLACKER_AGENT_NAME").unwrap_or_default(),
+        session_id: session_id.clone(),
+    }
+}
+
+/// Async handler the daemon supplies: `(action, args, identity) -> data`. Kept generic so this
+/// module does not depend on the daemon binary's `State` type.
+pub type Handler =
+    Arc<dyn Fn(String, Value, Identity) -> BoxFuture<'static, Result<Value>> + Send + Sync>;
 
 /// Default control-socket path: alongside the DB. Override with `SLACKER_CONTROL`.
 pub fn control_path() -> PathBuf {
@@ -61,8 +101,18 @@ async fn handle_conn(stream: UnixStream, handler: Handler) -> Result<()> {
         let req: Value = serde_json::from_str(line).unwrap_or(Value::Null);
         let action = req.get("action").and_then(|a| a.as_str()).unwrap_or("");
         let args = req.get("args").cloned().unwrap_or(json!({}));
+        let str_at = |k: &str| {
+            req.get(k)
+                .and_then(|v| v.as_str())
+                .unwrap_or_default()
+                .to_string()
+        };
+        let ident = Identity {
+            agent: str_at("agent"),
+            session_id: str_at("session_id"),
+        };
 
-        let resp = match handler(action.to_string(), args).await {
+        let resp = match handler(action.to_string(), args, ident).await {
             Ok(data) => json!({ "ok": true, "data": data }),
             Err(e) => json!({ "ok": false, "error": e.to_string() }),
         };
@@ -86,7 +136,13 @@ pub async fn call(action: &str, args: Value) -> Result<Value> {
     })?;
     let (read, mut write) = stream.into_split();
 
-    let mut req = serde_json::to_string(&json!({ "action": action, "args": args }))?;
+    let ident = client_identity();
+    let mut req = serde_json::to_string(&json!({
+        "action": action,
+        "args": args,
+        "agent": ident.agent,
+        "session_id": ident.session_id,
+    }))?;
     req.push('\n');
     write.write_all(req.as_bytes()).await?;
     write.flush().await?;

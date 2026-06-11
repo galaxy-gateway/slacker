@@ -88,6 +88,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0010_goals.sql"),
         include_str!("../migrations/0011_triage.sql"),
         include_str!("../migrations/0012_agent_decisions.sql"),
+        include_str!("../migrations/0013_attribution.sql"),
     ] {
         // Strip `--` line comments before splitting on ';' — otherwise a semicolon inside a comment
         // (e.g. "additive column; the loader …") splits a statement mid-way. None of our migrations
@@ -714,16 +715,19 @@ pub async fn record_data_action(
     channel_id: Option<&str>,
     target: Option<&str>,
     detail: &str,
+    ident: &crate::control::Identity,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO data_actions (action, scope, channel_id, target, detail)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO data_actions (action, scope, channel_id, target, detail, agent, session_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(action)
     .bind(scope)
     .bind(channel_id)
     .bind(target)
     .bind(detail)
+    .bind(&ident.agent)
+    .bind(&ident.session_id)
     .execute(db)
     .await?;
     Ok(())
@@ -1611,27 +1615,37 @@ pub async fn record_outbound(
     text: Option<&str>,
     status: &str,
     reason: &str,
+    ident: &crate::control::Identity,
 ) -> Result<()> {
     sqlx::query(
-        "INSERT INTO outbound_actions (action, channel, text, status, reason)
-         VALUES (?1, ?2, ?3, ?4, ?5)",
+        "INSERT INTO outbound_actions (action, channel, text, status, reason, agent, session_id)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
     )
     .bind(action)
     .bind(channel)
     .bind(text)
     .bind(status)
     .bind(reason)
+    .bind(&ident.agent)
+    .bind(&ident.session_id)
     .execute(db)
     .await?;
     Ok(())
 }
 
 /// Recent audit-log entries, newest first.
-pub async fn list_outbound(db: &Db, limit: i64) -> Result<Vec<OutboundAction>> {
+pub async fn list_outbound(
+    db: &Db,
+    agent: Option<&str>,
+    limit: i64,
+) -> Result<Vec<OutboundAction>> {
     Ok(sqlx::query_as::<_, OutboundAction>(
-        "SELECT id, action, channel, text, status, reason, created_at
-         FROM outbound_actions ORDER BY created_at DESC, id DESC LIMIT ?1",
+        "SELECT id, action, channel, text, status, reason, agent, session_id, created_at
+         FROM outbound_actions
+         WHERE (?1 IS NULL OR agent = ?1)
+         ORDER BY created_at DESC, id DESC LIMIT ?2",
     )
+    .bind(agent)
     .bind(limit)
     .fetch_all(db)
     .await?)

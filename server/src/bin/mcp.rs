@@ -334,10 +334,13 @@ fn tool_defs() -> Value {
         },
         {
             "name": "list_outbound_actions",
-            "description": "Audit log of outbound write attempts (proposed/dry_run/sent/blocked), newest first.",
+            "description": "Audit log of outbound write attempts (proposed/dry_run/sent/blocked), newest first. Rows carry attribution (#88): agent (SLACKER_AGENT_NAME of the caller, empty pre-attribution) and session_id.",
             "inputSchema": {
                 "type": "object",
-                "properties": { "limit": { "type": "integer", "default": 50, "description": "1-1000" } }
+                "properties": {
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" },
+                    "agent": { "type": "string", "description": "only this agent's writes (#88)" }
+                }
             },
             "outputSchema": list_output_schema(),
             "annotations": read_only()
@@ -1073,7 +1076,10 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
 
         "list_outbound_actions" => {
             let limit = i("limit").unwrap_or(50).clamp(1, 1000);
-            Ok(envelope(db::list_outbound(db, limit).await?, None))
+            Ok(envelope(
+                db::list_outbound(db, s("agent").as_deref(), limit).await?,
+                None,
+            ))
         }
 
         // Run a proposed write through the safety gate (records an audit row); returns the policy
@@ -1296,7 +1302,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
         // Triage queue + per-agent cursor (#87). Queue and cursor reads go direct to SQLite;
         // the cursor write rides the control socket so the daemon stays the only writer.
         "get_triage_queue" => {
-            let agent = s("agent").unwrap_or_else(|| "default".into());
+            let agent = s("agent").unwrap_or_else(default_agent);
             let cursor = db::get_triage_cursor(db, &agent).await?;
             let since = i("since").unwrap_or(0).max(cursor);
             let limit = i("limit").unwrap_or(50).clamp(1, 500);
@@ -1341,7 +1347,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             }))
         }
         "get_cursor" => {
-            let agent = s("agent").unwrap_or_else(|| "default".into());
+            let agent = s("agent").unwrap_or_else(default_agent);
             let ingested_at = db::get_triage_cursor(db, &agent).await?;
             Ok(json!({ "agent": agent, "ingested_at": ingested_at }))
         }
@@ -1350,7 +1356,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
                 i("ingested_at").ok_or_else(|| anyhow::anyhow!("ingested_at required"))?;
             control::call(
                 "set_cursor",
-                json!({ "agent": s("agent").unwrap_or_else(|| "default".into()), "ingested_at": ingested_at }),
+                json!({ "agent": s("agent").unwrap_or_else(default_agent), "ingested_at": ingested_at }),
             )
             .await
         }
@@ -1515,6 +1521,18 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
 }
 
 /// Build a `db::Page` from common pagination/time args.
+/// Default agent label for the triage cursor (#87/#88): this session's SLACKER_AGENT_NAME when
+/// set, else the shared label `default`. NOT the session id — a cursor must survive across runs
+/// of the same agent, and session ids change every process.
+fn default_agent() -> String {
+    let ident = control::client_identity();
+    if ident.agent.is_empty() {
+        "default".into()
+    } else {
+        ident.agent
+    }
+}
+
 fn page_from(args: &Value, default_limit: i64) -> db::Page {
     let s = |k: &str| args.get(k).and_then(|v| v.as_str()).map(|x| x.to_string());
     let i = |k: &str| args.get(k).and_then(|v| v.as_i64());

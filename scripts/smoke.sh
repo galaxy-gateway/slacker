@@ -68,7 +68,7 @@ printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"s
 
 echo "--- triage round-trip (#83) ---"
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"triage_message","arguments":{"channel":"C123","ts":"1717600001.002","status":"handled","reason":"smoke"}}}' \
-  | SLACKER_DB="$DB" SLACKER_CONTROL="$CTRL" "$MCP" 2>/dev/null >/dev/null
+  | SLACKER_DB="$DB" SLACKER_CONTROL="$CTRL" SLACKER_AGENT_NAME=smoke-agent "$MCP" 2>/dev/null >/dev/null
 TR=$(sqlite3 "$DB" "select status||'/'||reason from message_triage where channel_id='C123' and ts='1717600001.002';")
 [ "$TR" = "handled/smoke" ] || { echo "FAIL: triage expected handled/smoke, got '$TR'"; exit 1; }
 echo "triage round-trip: $TR"
@@ -81,6 +81,15 @@ DLN=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"na
   | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).result.structuredContent;console.log(r.decisions.length)})')
 [ "$DLN" = "1" ] || { echo "FAIL: list_decisions expected 1, got '$DLN'"; exit 1; }
 echo "decision logged + list_decisions: $DEC ($DLN row)"
+
+echo "--- attribution (#88) ---"
+WHO=$(sqlite3 "$DB" "select decided_by from message_triage where channel_id='C123' and ts='1717600001.002';")
+[ "$WHO" = "smoke-agent" ] || { echo "FAIL: decided_by expected smoke-agent, got '$WHO'"; exit 1; }
+DA=$(sqlite3 "$DB" "select agent from data_actions where action='triage' and target='1717600001.002';")
+[ "$DA" = "smoke-agent" ] || { echo "FAIL: data_actions.agent expected smoke-agent, got '$DA'"; exit 1; }
+SID=$(sqlite3 "$DB" "select session_id from data_actions where action='triage' and target='1717600001.002';")
+case "$SID" in mcp-*) ;; *) echo "FAIL: data_actions.session_id expected mcp-*, got '$SID'"; exit 1;; esac
+echo "attributed: decided_by=$WHO data_actions agent=$DA session=$SID"
 
 echo "--- triage hides from default reads (#85) ---"
 hist_count() { # $1 = extra args json fragment

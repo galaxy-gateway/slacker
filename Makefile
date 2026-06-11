@@ -113,6 +113,8 @@ db-reset: ## Delete the database (and WAL/SHM sidecars)
 mcp-register: release ## Register the MCP server with Claude Code (`claude mcp add`)
 	claude mcp add slacker -- $(MCP_BIN)
 	@echo "registered slacker -> $(MCP_BIN)"
+	@echo "tip: set an agent name per registration for audit attribution (#88):"
+	@echo "  claude mcp add slacker --env SLACKER_AGENT_NAME=interactive -- $(MCP_BIN)"
 
 # ---- packaging ----
 .PHONY: package

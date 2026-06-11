@@ -529,6 +529,15 @@ async fn write_config_and_audit_round_trip() {
     let got = db::get_write_config(&db).await.unwrap();
     assert!(got.enabled && !got.dry_run && got.allowlist == vec!["C1".to_string()]);
 
+    // Attribution (#88): identical actions from two named sessions stay distinguishable.
+    let cron = slacker::control::Identity {
+        agent: "triage-cron".into(),
+        session_id: "mcp-1-100".into(),
+    };
+    let interactive = slacker::control::Identity {
+        agent: "interactive".into(),
+        session_id: "mcp-2-200".into(),
+    };
     db::record_outbound(
         &db,
         "send_message",
@@ -536,6 +545,7 @@ async fn write_config_and_audit_round_trip() {
         Some("hi"),
         "proposed",
         "ok",
+        &cron,
     )
     .await
     .unwrap();
@@ -546,13 +556,23 @@ async fn write_config_and_audit_round_trip() {
         Some("x"),
         "blocked",
         "nope",
+        &interactive,
     )
     .await
     .unwrap();
-    let log = db::list_outbound(&db, 10).await.unwrap();
+    let log = db::list_outbound(&db, None, 10).await.unwrap();
     assert_eq!(log.len(), 2);
     // Recent non-blocked count (for rate limiting) excludes the blocked row.
     assert_eq!(db::count_recent_writes(&db, 3600).await.unwrap(), 1);
+
+    // Agent filter returns only that agent's rows, attribution intact.
+    let mine = db::list_outbound(&db, Some("triage-cron"), 10)
+        .await
+        .unwrap();
+    assert_eq!(mine.len(), 1);
+    assert_eq!(mine[0].agent, "triage-cron");
+    assert_eq!(mine[0].session_id, "mcp-1-100");
+    assert_eq!(mine[0].text.as_deref(), Some("hi"));
 }
 
 #[tokio::test]
