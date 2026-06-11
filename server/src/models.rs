@@ -272,6 +272,19 @@ pub struct MessageTriage {
     pub decided_at: i64,
 }
 
+/// One row of the agent decision log (#84, Phase 8): append-only history of why the agent acted.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct AgentDecision {
+    pub id: i64,
+    pub channel_id: String,
+    pub ts: String,
+    pub goal_id: Option<i64>,
+    pub action: String,
+    pub reason: String,
+    pub decided_by: String,
+    pub created_at: i64,
+}
+
 /// Triage status enum (#83). Parsed from MCP input so unknown statuses are rejected before any
 /// write. Stored as its canonical snake_case string. `irrelevant` and `handled` are the ones the
 /// read tools (#85) exclude by default; the rest stay in the active view.

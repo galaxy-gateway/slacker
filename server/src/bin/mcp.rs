@@ -351,7 +351,8 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "channel": { "type": "string", "description": "channel id or name (must be open in Slack)" },
-                    "text": { "type": "string" }
+                    "text": { "type": "string" },
+                    "reason": { "type": "string", "description": "optional: log a decision-log entry (#84) explaining why" }
                 },
                 "required": ["channel", "text"]
             },
@@ -364,7 +365,8 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "channel": { "type": "string", "description": "channel id or name" },
-                    "text": { "type": "string" }
+                    "text": { "type": "string" },
+                    "reason": { "type": "string", "description": "optional: log a decision-log entry (#84) explaining why" }
                 },
                 "required": ["channel", "text"]
             },
@@ -378,7 +380,8 @@ fn tool_defs() -> Value {
                 "properties": {
                     "channel": { "type": "string" },
                     "thread_ts": { "type": "string", "description": "root message ts" },
-                    "text": { "type": "string" }
+                    "text": { "type": "string" },
+                    "reason": { "type": "string", "description": "optional: log a decision-log entry (#84) explaining why" }
                 },
                 "required": ["channel", "thread_ts", "text"]
             },
@@ -392,7 +395,8 @@ fn tool_defs() -> Value {
                 "properties": {
                     "channel": { "type": "string" },
                     "ts": { "type": "string", "description": "target message ts" },
-                    "emoji": { "type": "string", "description": "emoji name without colons, e.g. thumbsup" }
+                    "emoji": { "type": "string", "description": "emoji name without colons, e.g. thumbsup" },
+                    "reason": { "type": "string", "description": "optional: log a decision-log entry (#84) explaining why" }
                 },
                 "required": ["channel", "ts", "emoji"]
             },
@@ -715,6 +719,23 @@ fn tool_defs() -> Value {
             "annotations": read_only()
         },
         {
+            "name": "list_decisions",
+            "description": "List the agent decision log (#84) newest-first — the why behind each triage/action, the agent's cross-session memory. Filter by channel, ts (one message's full history), goal_id, action (e.g. triaged_irrelevant, untriaged), or since (epoch). Paginate with cursor (pass the prior page's next_cursor). Read-only, local.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "channel": { "type": "string", "description": "channel id or name" },
+                    "ts": { "type": "string", "description": "limit to one message's decision history" },
+                    "goal_id": { "type": "integer" },
+                    "action": { "type": "string", "description": "exact action, e.g. triaged_irrelevant" },
+                    "since": { "type": "integer", "description": "epoch seconds lower bound on created_at" },
+                    "limit": { "type": "integer", "default": 50, "description": "1-1000" },
+                    "cursor": { "type": "integer", "description": "next_cursor from a prior page" }
+                }
+            },
+            "annotations": read_only()
+        },
+        {
             "name": "search_slack",
             "description": "Org-wide search using Slack's OWN search (not just what Slacker has stored): drives the live Slack tab's search box and scrapes the result rows. Returns { query, count, results:[{channel, ts, user, text, permalink}] }. Needs a connected Slack tab; results are limited to what renders (virtualized). Note: this changes what the Slack tab is showing.",
             "inputSchema": {
@@ -1018,7 +1039,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let text = s("text").ok_or_else(|| anyhow::anyhow!("text required"))?;
             control::call(
                 "write",
-                json!({ "action": "send_message", "channel": channel, "text": text }),
+                json!({ "action": "send_message", "channel": channel, "text": text, "reason": s("reason") }),
             )
             .await
         }
@@ -1035,7 +1056,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             control::call("navigate", json!({ "channel_id": id, "name": channel })).await?;
             control::call(
                 "write",
-                json!({ "action": "send_message", "channel": channel, "text": text }),
+                json!({ "action": "send_message", "channel": channel, "text": text, "reason": s("reason") }),
             )
             .await
         }
@@ -1046,7 +1067,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let text = s("text").ok_or_else(|| anyhow::anyhow!("text required"))?;
             control::call(
                 "write",
-                json!({ "action": "reply_in_thread", "channel": channel, "thread_ts": thread_ts, "text": text }),
+                json!({ "action": "reply_in_thread", "channel": channel, "thread_ts": thread_ts, "text": text, "reason": s("reason") }),
             )
             .await
         }
@@ -1057,7 +1078,7 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let emoji = s("emoji").ok_or_else(|| anyhow::anyhow!("emoji required"))?;
             control::call(
                 "write",
-                json!({ "action": "add_reaction", "channel": channel, "ts": ts, "emoji": emoji }),
+                json!({ "action": "add_reaction", "channel": channel, "ts": ts, "emoji": emoji, "reason": s("reason") }),
             )
             .await
         }
@@ -1188,6 +1209,32 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let ts = s("ts").ok_or_else(|| anyhow::anyhow!("ts required"))?;
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             Ok(json!(db::get_triage(db, &id, &ts).await?))
+        }
+
+        // Decision log (#84). Read-only, direct SQLite; id-based cursor pagination, newest-first.
+        "list_decisions" => {
+            let channel_id = match s("channel") {
+                Some(c) => Some(db::resolve_channel(db, &c).await?.unwrap_or(c)),
+                None => None,
+            };
+            let limit = i("limit").unwrap_or(50).clamp(1, 1000);
+            let rows = db::list_decisions(
+                db,
+                channel_id.as_deref(),
+                s("ts").as_deref(),
+                i("goal_id"),
+                s("action").as_deref(),
+                i("since"),
+                i("cursor"),
+                limit,
+            )
+            .await?;
+            let next = if rows.len() as i64 == limit {
+                rows.last().map(|r| r.id)
+            } else {
+                None
+            };
+            Ok(json!({ "decisions": rows, "next_cursor": next }))
         }
 
         // Watch / unwatch a thread (#31). Local — relay set_subscribed to the daemon.

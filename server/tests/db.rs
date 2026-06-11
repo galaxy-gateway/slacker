@@ -650,3 +650,45 @@ async fn message_triage_upsert_get_delete() {
         "delegated"
     );
 }
+
+#[tokio::test]
+async fn agent_decisions_log_and_query() {
+    let (_d, db) = fresh().await;
+    // Append a few decisions for one message, plus one for another.
+    db::insert_decision(&db, "C1", "1.0", Some(3), "triaged_needs_action", "look later", "")
+        .await
+        .unwrap();
+    db::insert_decision(&db, "C1", "1.0", None, "triaged_handled", "done", "")
+        .await
+        .unwrap();
+    db::insert_decision(&db, "C1", "2.0", None, "replied", "answered", "")
+        .await
+        .unwrap();
+
+    // Per-message history, newest-first.
+    let hist = db::list_decisions(&db, Some("C1"), Some("1.0"), None, None, None, None, 50)
+        .await
+        .unwrap();
+    assert_eq!(hist.len(), 2);
+    assert_eq!(hist[0].action, "triaged_handled"); // newest first
+    assert_eq!(hist[1].action, "triaged_needs_action");
+
+    // Filter by action.
+    let replied = db::list_decisions(&db, None, None, None, Some("replied"), None, None, 50)
+        .await
+        .unwrap();
+    assert_eq!(replied.len(), 1);
+    assert_eq!(replied[0].ts, "2.0");
+
+    // Cursor pagination: limit 1, then page with the returned id.
+    let p1 = db::list_decisions(&db, None, None, None, None, None, None, 1)
+        .await
+        .unwrap();
+    assert_eq!(p1.len(), 1);
+    let cursor = p1[0].id;
+    let p2 = db::list_decisions(&db, None, None, None, None, None, Some(cursor), 1)
+        .await
+        .unwrap();
+    assert_eq!(p2.len(), 1);
+    assert!(p2[0].id < cursor); // strictly older
+}

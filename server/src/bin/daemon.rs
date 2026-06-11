@@ -731,6 +731,18 @@ impl State {
         db::record_data_action(&self.db, "triage", "message", Some(channel), Some(ts), status.as_str())
             .await
             .ok();
+        // Every triage mutation leaves a decision-log row (#84) — the auditable judgement history.
+        db::insert_decision(
+            &self.db,
+            channel,
+            ts,
+            goal_id,
+            &format!("triaged_{}", status.as_str()),
+            reason,
+            "",
+        )
+        .await
+        .ok();
         Ok(json!({ "ok": true, "channel_id": channel, "ts": ts, "status": status.as_str() }))
     }
 
@@ -762,6 +774,17 @@ impl State {
                 .and_then(|v| v.as_str())
                 .ok_or_else(|| anyhow!("each item needs ts"))?;
             db::upsert_triage(&self.db, channel, ts, status.as_str(), goal_id, reason, "").await?;
+            db::insert_decision(
+                &self.db,
+                channel,
+                ts,
+                goal_id,
+                &format!("triaged_{}", status.as_str()),
+                reason,
+                "",
+            )
+            .await
+            .ok();
             n += 1;
         }
         db::record_data_action(
@@ -789,6 +812,9 @@ impl State {
             .ok_or_else(|| anyhow!("untriage_message requires ts"))?;
         let n = db::delete_triage(&self.db, channel, ts).await?;
         db::record_data_action(&self.db, "untriage", "message", Some(channel), Some(ts), "")
+            .await
+            .ok();
+        db::insert_decision(&self.db, channel, ts, None, "untriaged", "", "")
             .await
             .ok();
         Ok(json!({ "ok": true, "deleted": n }))
@@ -894,6 +920,29 @@ impl State {
                     "delivered to extension",
                 )
                 .await?;
+                // Optional decision-log row (#84): when the caller passed a reason, record the
+                // judgement alongside the outbound audit row. ts is the target message for a
+                // reply/reaction, empty for a fresh send.
+                if let Some(reason) = args
+                    .get("reason")
+                    .and_then(|v| v.as_str())
+                    .filter(|r| !r.is_empty())
+                {
+                    let cid = db::resolve_channel(&self.db, &channel)
+                        .await
+                        .ok()
+                        .flatten()
+                        .unwrap_or_else(|| channel.clone());
+                    let ts = args
+                        .get("thread_ts")
+                        .or_else(|| args.get("ts"))
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let act = if action == "add_reaction" { "reacted" } else { "replied" };
+                    db::insert_decision(&self.db, &cid, ts, None, act, reason, "")
+                        .await
+                        .ok();
+                }
                 Ok(json!({ "sent": true, "status": "sent", "result": result }))
             }
             Err(e) => {

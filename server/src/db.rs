@@ -7,8 +7,8 @@ use std::str::FromStr;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use crate::models::{
-    Alert, AlertRule, Channel, ChannelSummary, Goal, Message, MessageTriage, OutboundAction,
-    ReactedMessage, ThreadInfo, UserCount, WriteConfig,
+    AgentDecision, Alert, AlertRule, Channel, ChannelSummary, Goal, Message, MessageTriage,
+    OutboundAction, ReactedMessage, ThreadInfo, UserCount, WriteConfig,
 };
 
 pub type Db = Pool<Sqlite>;
@@ -70,6 +70,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0009_mute.sql"),
         include_str!("../migrations/0010_goals.sql"),
         include_str!("../migrations/0011_triage.sql"),
+        include_str!("../migrations/0012_agent_decisions.sql"),
     ] {
         // Strip `--` line comments before splitting on ';' — otherwise a semicolon inside a comment
         // (e.g. "additive column; the loader …") splits a statement mid-way. None of our migrations
@@ -812,6 +813,70 @@ pub async fn get_triage(db: &Db, channel_id: &str, ts: &str) -> Result<Option<Me
     .bind(channel_id)
     .bind(ts)
     .fetch_optional(db)
+    .await?)
+}
+
+// --- Agent decision log (#84, Phase 8) ---
+
+/// Append a judgement to the decision log; returns the new row id. Append-only — never updated.
+pub async fn insert_decision(
+    db: &Db,
+    channel_id: &str,
+    ts: &str,
+    goal_id: Option<i64>,
+    action: &str,
+    reason: &str,
+    decided_by: &str,
+) -> Result<i64> {
+    let res = sqlx::query(
+        "INSERT INTO agent_decisions (channel_id, ts, goal_id, action, reason, decided_by)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+    )
+    .bind(channel_id)
+    .bind(ts)
+    .bind(goal_id)
+    .bind(action)
+    .bind(reason)
+    .bind(decided_by)
+    .execute(db)
+    .await?;
+    Ok(res.last_insert_rowid())
+}
+
+/// List decisions newest-first, with optional filters and id-based cursor pagination. `cursor` is
+/// the smallest id from the previous page (returns rows with a smaller id). All filters are
+/// AND-combined; a None filter matches everything.
+#[allow(clippy::too_many_arguments)]
+pub async fn list_decisions(
+    db: &Db,
+    channel_id: Option<&str>,
+    ts: Option<&str>,
+    goal_id: Option<i64>,
+    action: Option<&str>,
+    since: Option<i64>,
+    cursor: Option<i64>,
+    limit: i64,
+) -> Result<Vec<AgentDecision>> {
+    Ok(sqlx::query_as::<_, AgentDecision>(
+        "SELECT id, channel_id, ts, goal_id, action, reason, decided_by, created_at
+         FROM agent_decisions
+         WHERE (?1 IS NULL OR channel_id = ?1)
+           AND (?2 IS NULL OR ts = ?2)
+           AND (?3 IS NULL OR goal_id = ?3)
+           AND (?4 IS NULL OR action = ?4)
+           AND (?5 IS NULL OR created_at >= ?5)
+           AND (?6 IS NULL OR id < ?6)
+         ORDER BY id DESC
+         LIMIT ?7",
+    )
+    .bind(channel_id)
+    .bind(ts)
+    .bind(goal_id)
+    .bind(action)
+    .bind(since)
+    .bind(cursor)
+    .bind(limit)
+    .fetch_all(db)
     .await?)
 }
 

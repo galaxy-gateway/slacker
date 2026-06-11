@@ -67,9 +67,18 @@ The semantic layer that lets an agent know what *matters*, built on top of the s
   judgement history. MCP tools: `triage_message` (upsert one), `bulk_triage` (one decision → many,
   cap 200), `untriage_message` (reverse), `get_triage` (read). Writes ride the control socket, audited
   in `data_actions` with `scope='message'`. Re-triaging upserts (latest wins).
-- Still to land in Phase 8: the decision log (#84), triage-aware read filtering (#85, the payoff),
-  goal-scoped alert rules (#86), and the triage queue + cursor (#87). See the issues for the design;
-  ordering is goals → triage → filtering → queue → rules.
+- **Agent decision log (#84)** — `agent_decisions` (migration `0012_agent_decisions.sql`), an
+  append-only history of *why* the agent acted: `action` (triaged_irrelevant, untriaged, replied,
+  reacted, …), `reason`, `goal_id`, `decided_by`, timestamp. Distinct from `message_triage` (current
+  state, one row per message), `outbound_actions` (what was sent), and `data_actions` (local data
+  ops). Many rows per message. Every triage mutation auto-inserts a decision row, and the write tools
+  (`send_message` / `reply_in_thread` / `add_reaction`) take an optional `reason` that logs one too.
+  Read via `list_decisions` (filters: channel / ts / goal_id / action / since; id-based cursor,
+  newest-first). It is never updated and retention leaves it alone, so judgement survives even when
+  the underlying message is purged (`forget_thread`).
+- Still to land in Phase 8: triage-aware read filtering (#85, the payoff), goal-scoped alert rules
+  (#86), and the triage queue + cursor (#87). See the issues for the design; ordering is goals →
+  triage → decisions → filtering → queue → rules.
 
 ## Lifecycle gotchas
 

@@ -73,4 +73,13 @@ TR=$(sqlite3 "$DB" "select status||'/'||reason from message_triage where channel
 [ "$TR" = "handled/smoke" ] || { echo "FAIL: triage expected handled/smoke, got '$TR'"; exit 1; }
 echo "triage round-trip: $TR"
 
+echo "--- decision log auto-insert (#84) ---"
+DEC=$(sqlite3 "$DB" "select action from agent_decisions where channel_id='C123' and ts='1717600001.002';")
+[ "$DEC" = "triaged_handled" ] || { echo "FAIL: expected decision triaged_handled, got '$DEC'"; exit 1; }
+DLN=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_decisions","arguments":{"channel":"C123","ts":"1717600001.002"}}}' \
+  | SLACKER_DB="$DB" SLACKER_CONTROL="$CTRL" "$MCP" 2>/dev/null \
+  | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{const r=JSON.parse(s).result.structuredContent;console.log(r.decisions.length)})')
+[ "$DLN" = "1" ] || { echo "FAIL: list_decisions expected 1, got '$DLN'"; exit 1; }
+echo "decision logged + list_decisions: $DEC ($DLN row)"
+
 echo "PASS"
