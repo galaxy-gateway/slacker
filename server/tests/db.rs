@@ -692,3 +692,38 @@ async fn agent_decisions_log_and_query() {
     assert_eq!(p2.len(), 1);
     assert!(p2[0].id < cursor); // strictly older
 }
+
+#[tokio::test]
+async fn triage_filters_default_reads() {
+    let (_d, db) = fresh().await;
+    db::upsert_channel(&db, "C1", "general", "ws").await.unwrap();
+    for ts in ["1.0", "2.0", "3.0"] {
+        db::upsert_message(&db, "C1", ts, "alice", "msg", None, None, "{}")
+            .await
+            .unwrap();
+    }
+    // Triage one irrelevant, one handled, leave one untriaged + one needs_action effect.
+    db::upsert_triage(&db, "C1", "1.0", "irrelevant", None, "", "").await.unwrap();
+    db::upsert_triage(&db, "C1", "2.0", "needs_action", None, "", "").await.unwrap();
+
+    // Default history hides irrelevant/handled; needs_action + untriaged stay.
+    let def = db::channel_history(&db, "C1", &db::Page::with_limit(10)).await.unwrap();
+    let seen: Vec<&str> = def.iter().map(|m| m.ts.as_str()).collect();
+    assert_eq!(seen, vec!["3.0", "2.0"]); // 1.0 (irrelevant) hidden
+
+    // include_triaged returns all three.
+    let mut all = db::Page::with_limit(10);
+    all.include_triaged = true;
+    assert_eq!(db::channel_history(&db, "C1", &all).await.unwrap().len(), 3);
+
+    // triage_status filters to exactly that status (the worklist).
+    let mut na = db::Page::with_limit(10);
+    na.triage_status = Some("needs_action".into());
+    let only = db::channel_history(&db, "C1", &na).await.unwrap();
+    assert_eq!(only.len(), 1);
+    assert_eq!(only[0].ts, "2.0");
+
+    // recent_activity honors the same default exclusion.
+    let recent = db::recent_activity(&db, None, 10, false, None).await.unwrap();
+    assert_eq!(recent.len(), 2);
+}

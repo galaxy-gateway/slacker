@@ -31,6 +31,23 @@ pub struct Page {
     pub before: Option<String>, // exclusive: ts < before
     pub after: Option<String>,  // exclusive: ts > after
     pub since: Option<i64>,     // ingested_at >= since
+    pub include_triaged: bool,  // #85: include irrelevant/handled (default false hides them)
+    pub triage_status: Option<String>, // #85: return ONLY this triage status when set
+}
+
+/// SQL WHERE fragment (leading AND) that hides triaged-away messages by default (#85). `tbl` is the
+/// messages table or alias to correlate against; `inc` is the bind index of include_triaged (i64
+/// 0/1) and `st` of triage_status (nullable text). With triage_status set it filters to exactly that
+/// status; otherwise `irrelevant`/`handled` are excluded unless include_triaged = 1.
+fn triage_clause(tbl: &str, inc: usize, st: usize) -> String {
+    format!(
+        " AND (?{inc} = 1 OR NOT EXISTS (SELECT 1 FROM message_triage _mt \
+            WHERE _mt.channel_id = {tbl}.channel_id AND _mt.ts = {tbl}.ts \
+            AND _mt.status IN ('irrelevant','handled'))) \
+          AND (?{st} IS NULL OR EXISTS (SELECT 1 FROM message_triage _ms \
+            WHERE _ms.channel_id = {tbl}.channel_id AND _ms.ts = {tbl}.ts \
+            AND _ms.status = ?{st}))"
+    )
 }
 
 impl Page {
@@ -411,24 +428,28 @@ pub async fn list_channels(db: &Db) -> Result<Vec<Channel>> {
 
 pub async fn channel_history(db: &Db, channel_id: &str, page: &Page) -> Result<Vec<Message>> {
     // NULL-guarded optional filters keep one prepared statement for every combination.
-    Ok(sqlx::query_as::<_, Message>(
+    let sql = format!(
         "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
          FROM messages
          WHERE channel_id = ?1
            AND ingested_at >= ?2
            AND (?3 IS NULL OR ts < ?3)
            AND (?4 IS NULL OR ts < ?4)
-           AND (?5 IS NULL OR ts > ?5)
+           AND (?5 IS NULL OR ts > ?5){}
          ORDER BY ts DESC LIMIT ?6",
-    )
-    .bind(channel_id)
-    .bind(page.since.unwrap_or(0))
-    .bind(&page.cursor)
-    .bind(&page.before)
-    .bind(&page.after)
-    .bind(page.limit)
-    .fetch_all(db)
-    .await?)
+        triage_clause("messages", 7, 8)
+    );
+    Ok(sqlx::query_as::<_, Message>(&sql)
+        .bind(channel_id)
+        .bind(page.since.unwrap_or(0))
+        .bind(&page.cursor)
+        .bind(&page.before)
+        .bind(&page.after)
+        .bind(page.limit)
+        .bind(page.include_triaged as i64)
+        .bind(&page.triage_status)
+        .fetch_all(db)
+        .await?)
 }
 
 pub async fn thread(db: &Db, channel_id: &str, thread_ts: &str) -> Result<Vec<Message>> {
@@ -454,7 +475,9 @@ pub async fn search(
     // no usable tokens. Both honor channel + pagination/time filters.
     if fts_available() {
         if let Some(m) = fts_match(query) {
-            return Ok(sqlx::query_as::<_, Message>(
+            // Triage filter (#85) stays a correlated NOT EXISTS so the FTS MATCH still drives the
+            // query plan (the join/index is unchanged; the subquery hits the triage PK).
+            let sql = format!(
                 "SELECT m.id, m.channel_id, m.ts, m.user, m.text, m.thread_ts, m.permalink, m.ingested_at
                  FROM messages m
                  JOIN messages_fts f ON f.rowid = m.id
@@ -463,22 +486,26 @@ pub async fn search(
                    AND m.ingested_at >= ?3
                    AND (?4 IS NULL OR m.ts < ?4)
                    AND (?5 IS NULL OR m.ts < ?5)
-                   AND (?6 IS NULL OR m.ts > ?6)
+                   AND (?6 IS NULL OR m.ts > ?6){}
                  ORDER BY m.ts DESC LIMIT ?7",
-            )
-            .bind(m)
-            .bind(channel_id)
-            .bind(page.since.unwrap_or(0))
-            .bind(&page.cursor)
-            .bind(&page.before)
-            .bind(&page.after)
-            .bind(page.limit)
-            .fetch_all(db)
-            .await?);
+                triage_clause("m", 8, 9)
+            );
+            return Ok(sqlx::query_as::<_, Message>(&sql)
+                .bind(m)
+                .bind(channel_id)
+                .bind(page.since.unwrap_or(0))
+                .bind(&page.cursor)
+                .bind(&page.before)
+                .bind(&page.after)
+                .bind(page.limit)
+                .bind(page.include_triaged as i64)
+                .bind(&page.triage_status)
+                .fetch_all(db)
+                .await?);
         }
     }
     let like = format!("%{}%", query);
-    Ok(sqlx::query_as::<_, Message>(
+    let sql = format!(
         "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
          FROM messages
          WHERE text LIKE ?1
@@ -486,18 +513,22 @@ pub async fn search(
            AND ingested_at >= ?3
            AND (?4 IS NULL OR ts < ?4)
            AND (?5 IS NULL OR ts < ?5)
-           AND (?6 IS NULL OR ts > ?6)
+           AND (?6 IS NULL OR ts > ?6){}
          ORDER BY ts DESC LIMIT ?7",
-    )
-    .bind(like)
-    .bind(channel_id)
-    .bind(page.since.unwrap_or(0))
-    .bind(&page.cursor)
-    .bind(&page.before)
-    .bind(&page.after)
-    .bind(page.limit)
-    .fetch_all(db)
-    .await?)
+        triage_clause("messages", 8, 9)
+    );
+    Ok(sqlx::query_as::<_, Message>(&sql)
+        .bind(like)
+        .bind(channel_id)
+        .bind(page.since.unwrap_or(0))
+        .bind(&page.cursor)
+        .bind(&page.before)
+        .bind(&page.after)
+        .bind(page.limit)
+        .bind(page.include_triaged as i64)
+        .bind(&page.triage_status)
+        .fetch_all(db)
+        .await?)
 }
 
 pub async fn list_alerts(db: &Db, since: Option<i64>, unacked_only: bool) -> Result<Vec<Alert>> {
@@ -513,15 +544,25 @@ pub async fn list_alerts(db: &Db, since: Option<i64>, unacked_only: bool) -> Res
     .await?)
 }
 
-pub async fn recent_activity(db: &Db, since: Option<i64>, limit: i64) -> Result<Vec<Message>> {
-    Ok(sqlx::query_as::<_, Message>(
+pub async fn recent_activity(
+    db: &Db,
+    since: Option<i64>,
+    limit: i64,
+    include_triaged: bool,
+    triage_status: Option<&str>,
+) -> Result<Vec<Message>> {
+    let sql = format!(
         "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
-         FROM messages WHERE ingested_at >= ?1 ORDER BY ingested_at DESC LIMIT ?2",
-    )
-    .bind(since.unwrap_or(0))
-    .bind(limit)
-    .fetch_all(db)
-    .await?)
+         FROM messages WHERE ingested_at >= ?1{} ORDER BY ingested_at DESC LIMIT ?2",
+        triage_clause("messages", 3, 4)
+    );
+    Ok(sqlx::query_as::<_, Message>(&sql)
+        .bind(since.unwrap_or(0))
+        .bind(limit)
+        .bind(include_triaged as i64)
+        .bind(triage_status)
+        .fetch_all(db)
+        .await?)
 }
 
 /// Threads in a channel (#13), most-recently-active first. Replies share `thread_ts`; the root's
@@ -1386,43 +1427,51 @@ pub async fn channel_summary(
 
 /// A user's messages across all channels (#15), newest first, with pagination/time filters.
 pub async fn user_activity(db: &Db, user: &str, page: &Page) -> Result<Vec<Message>> {
-    Ok(sqlx::query_as::<_, Message>(
+    let sql = format!(
         "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
          FROM messages
          WHERE user = ?1
            AND ingested_at >= ?2
            AND (?3 IS NULL OR ts < ?3)
            AND (?4 IS NULL OR ts < ?4)
-           AND (?5 IS NULL OR ts > ?5)
+           AND (?5 IS NULL OR ts > ?5){}
          ORDER BY ts DESC LIMIT ?6",
-    )
-    .bind(user)
-    .bind(page.since.unwrap_or(0))
-    .bind(&page.cursor)
-    .bind(&page.before)
-    .bind(&page.after)
-    .bind(page.limit)
-    .fetch_all(db)
-    .await?)
+        triage_clause("messages", 7, 8)
+    );
+    Ok(sqlx::query_as::<_, Message>(&sql)
+        .bind(user)
+        .bind(page.since.unwrap_or(0))
+        .bind(&page.cursor)
+        .bind(&page.before)
+        .bind(&page.after)
+        .bind(page.limit)
+        .bind(page.include_triaged as i64)
+        .bind(&page.triage_status)
+        .fetch_all(db)
+        .await?)
 }
 
 /// Messages mentioning `needle` (#16). Matches `@needle` or bare `needle` substrings.
 pub async fn mentions(db: &Db, needle: &str, page: &Page) -> Result<Vec<Message>> {
     let like = format!("%{}%", needle.trim_start_matches('@'));
-    Ok(sqlx::query_as::<_, Message>(
+    let sql = format!(
         "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at
          FROM messages
          WHERE text LIKE ?1
            AND ingested_at >= ?2
-           AND (?3 IS NULL OR ts < ?3)
+           AND (?3 IS NULL OR ts < ?3){}
          ORDER BY ts DESC LIMIT ?4",
-    )
-    .bind(like)
-    .bind(page.since.unwrap_or(0))
-    .bind(&page.cursor)
-    .bind(page.limit)
-    .fetch_all(db)
-    .await?)
+        triage_clause("messages", 5, 6)
+    );
+    Ok(sqlx::query_as::<_, Message>(&sql)
+        .bind(like)
+        .bind(page.since.unwrap_or(0))
+        .bind(&page.cursor)
+        .bind(page.limit)
+        .bind(page.include_triaged as i64)
+        .bind(&page.triage_status)
+        .fetch_all(db)
+        .await?)
 }
 
 // ---- write-as-user safety (#22) ----

@@ -76,9 +76,18 @@ The semantic layer that lets an agent know what *matters*, built on top of the s
   Read via `list_decisions` (filters: channel / ts / goal_id / action / since; id-based cursor,
   newest-first). It is never updated and retention leaves it alone, so judgement survives even when
   the underlying message is purged (`forget_thread`).
-- Still to land in Phase 8: triage-aware read filtering (#85, the payoff), goal-scoped alert rules
-  (#86), and the triage queue + cursor (#87). See the issues for the design; ordering is goals →
-  triage → decisions → filtering → queue → rules.
+- **Triage-aware reads (#85, the payoff)** — message-list read tools (`get_channel_history`,
+  `get_recent_activity`, `search_messages` incl. the FTS path, `get_mentions`, `get_user_activity`)
+  now hide messages triaged `irrelevant`/`handled` by default and carry two params: `include_triaged`
+  (show them anyway) and `triage_status` (return ONLY that status — e.g. `needs_action` = the
+  worklist). Filtering is a correlated `NOT EXISTS` on the triage PK applied before LIMIT, so the FTS
+  plan and pagination cursors are unchanged. Every returned message gains a `triage` field
+  ({status, goal_id, reason, …} or null) so the agent sees prior state and never re-judges blind.
+  `needs_action`/`delegated`/`watching` are NOT hidden — the default view is untriaged + active.
+  Still to do under #85: thread-list (`list_threads`) root exclusion and `get_channel_summary` count
+  exclusion.
+- Still to land in Phase 8: goal-scoped alert rules (#86) and the triage queue + cursor (#87). See
+  the issues for the design; ordering is goals → triage → decisions → filtering → queue → rules.
 
 ## Lifecycle gotchas
 

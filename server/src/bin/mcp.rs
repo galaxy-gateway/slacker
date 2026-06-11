@@ -164,7 +164,9 @@ fn tool_defs() -> Value {
                     "cursor": { "type": "string", "description": "next_cursor from a prior page (ts); returns older messages" },
                     "before": { "type": "string", "description": "only messages with ts < this (message-time bound)" },
                     "after": { "type": "string", "description": "only messages with ts > this" },
-                    "since": { "type": "integer", "description": "unix epoch; only messages ingested at/after" }
+                    "since": { "type": "integer", "description": "unix epoch; only messages ingested at/after" },
+                    "include_triaged": { "type": "boolean", "default": false, "description": "include messages triaged irrelevant/handled (hidden by default, #85)" },
+                    "triage_status": { "type": "string", "description": "return ONLY this triage status: irrelevant | handled | needs_action | delegated | watching (#85)" }
                 },
                 "required": ["channel"]
             },
@@ -196,7 +198,9 @@ fn tool_defs() -> Value {
                     "cursor": { "type": "string", "description": "next_cursor from a prior page (ts)" },
                     "before": { "type": "string" },
                     "after": { "type": "string" },
-                    "since": { "type": "integer", "description": "unix epoch ingested_at lower bound" }
+                    "since": { "type": "integer", "description": "unix epoch ingested_at lower bound" },
+                    "include_triaged": { "type": "boolean", "default": false, "description": "include messages triaged irrelevant/handled (hidden by default, #85)" },
+                    "triage_status": { "type": "string", "description": "return ONLY this triage status: irrelevant | handled | needs_action | delegated | watching (#85)" }
                 },
                 "required": ["query"]
             },
@@ -223,7 +227,9 @@ fn tool_defs() -> Value {
                 "type": "object",
                 "properties": {
                     "since": { "type": "integer" },
-                    "limit": { "type": "integer", "default": 100, "description": "1-1000" }
+                    "limit": { "type": "integer", "default": 100, "description": "1-1000" },
+                    "include_triaged": { "type": "boolean", "default": false, "description": "include messages triaged irrelevant/handled (hidden by default, #85)" },
+                    "triage_status": { "type": "string", "description": "return ONLY this triage status: irrelevant | handled | needs_action | delegated | watching (#85)" }
                 }
             },
             "outputSchema": list_output_schema(),
@@ -274,7 +280,9 @@ fn tool_defs() -> Value {
                     "cursor": { "type": "string" },
                     "before": { "type": "string" },
                     "after": { "type": "string" },
-                    "since": { "type": "integer" }
+                    "since": { "type": "integer" },
+                    "include_triaged": { "type": "boolean", "default": false, "description": "include messages triaged irrelevant/handled (hidden by default, #85)" },
+                    "triage_status": { "type": "string", "description": "return ONLY this triage status: irrelevant | handled | needs_action | delegated | watching (#85)" }
                 },
                 "required": ["user"]
             },
@@ -290,7 +298,9 @@ fn tool_defs() -> Value {
                     "who": { "type": "string", "description": "handle/name to find mentions of" },
                     "limit": { "type": "integer", "default": 50, "description": "1-1000" },
                     "cursor": { "type": "string" },
-                    "since": { "type": "integer" }
+                    "since": { "type": "integer" },
+                    "include_triaged": { "type": "boolean", "default": false, "description": "include messages triaged irrelevant/handled (hidden by default, #85)" },
+                    "triage_status": { "type": "string", "description": "return ONLY this triage status: irrelevant | handled | needs_action | delegated | watching (#85)" }
                 },
                 "required": ["who"]
             },
@@ -999,10 +1009,17 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
 
         "get_recent_activity" => {
             let limit = i("limit").unwrap_or(100).clamp(1, 1000);
-            Ok(envelope(
-                db::recent_activity(db, i("since"), limit).await?,
-                None,
-            ))
+            let rows = db::recent_activity(
+                db,
+                i("since"),
+                limit,
+                b("include_triaged"),
+                s("triage_status").as_deref(),
+            )
+            .await?;
+            let items = attach_files(db, rows).await;
+            let count = items.len();
+            Ok(json!({ "items": items, "count": count, "next_cursor": Value::Null }))
         }
 
         // Relayed via the daemon control socket -> extension (#9/#10). Reports liveness instead of
@@ -1406,6 +1423,11 @@ fn page_from(args: &Value, default_limit: i64) -> db::Page {
         before: s("before"),
         after: s("after"),
         since: i("since"),
+        include_triaged: args
+            .get("include_triaged")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
+        triage_status: s("triage_status"),
     }
 }
 
@@ -1424,10 +1446,14 @@ async fn attach_files(db: &Db, rows: Vec<slacker::models::Message>) -> Vec<Value
             .await
             .unwrap_or_default();
         let mut v = serde_json::to_value(&m).unwrap_or_else(|_| json!({}));
-        if !files.is_empty() {
-            if let Some(obj) = v.as_object_mut() {
+        if let Some(obj) = v.as_object_mut() {
+            if !files.is_empty() {
                 obj.insert("files".into(), json!(files));
             }
+            // Surface each message's current triage decision (#85) so the agent always sees prior
+            // state and never re-judges blind. null when untriaged.
+            let triage = db::get_triage(db, &m.channel_id, &m.ts).await.unwrap_or(None);
+            obj.insert("triage".into(), json!(triage));
         }
         out.push(v);
     }

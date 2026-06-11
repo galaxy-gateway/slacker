@@ -82,4 +82,15 @@ DLN=$(printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"na
 [ "$DLN" = "1" ] || { echo "FAIL: list_decisions expected 1, got '$DLN'"; exit 1; }
 echo "decision logged + list_decisions: $DEC ($DLN row)"
 
+echo "--- triage hides from default reads (#85) ---"
+hist_count() { # $1 = extra args json fragment
+  printf '%s\n' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"get_channel_history\",\"arguments\":{\"channel\":\"C123\"$1}}}" \
+    | SLACKER_DB="$DB" SLACKER_CONTROL="$CTRL" "$MCP" 2>/dev/null \
+    | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{console.log(JSON.parse(s).result.structuredContent.count)})'
+}
+H_DEF=$(hist_count "")
+H_ALL=$(hist_count ',"include_triaged":true')
+[ "$H_ALL" -gt "$H_DEF" ] || { echo "FAIL: include_triaged ($H_ALL) should exceed default ($H_DEF) after triaging one message"; exit 1; }
+echo "channel_history default=$H_DEF include_triaged=$H_ALL"
+
 echo "PASS"
