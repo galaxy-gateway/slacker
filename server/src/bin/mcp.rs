@@ -746,6 +746,45 @@ fn tool_defs() -> Value {
             "annotations": read_only()
         },
         {
+            "name": "get_triage_queue",
+            "description": "The ranked triage worklist (#87): one call returning everything needing attention since the agent's cursor, strongest signal first. Sources by rank: 1 unacknowledged alerts, 2 mentions of me, 3 new replies in watched/participated threads, 4 new root messages. Excludes muted channels/threads, excluded threads, and messages triaged irrelevant/handled. Each item carries source, triage, and files. since is an ingested_at lower bound combined with the stored cursor (max wins). Pass me (your Slack handle) to enable the mention and participated-thread tiers. After draining, advance the cursor with set_cursor using the returned max_ingested_at. Read-only, local.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent": { "type": "string", "default": "default", "description": "agent label whose cursor to start from" },
+                    "me": { "type": "string", "description": "the user's Slack handle/name — enables mention + participated-thread ranking" },
+                    "since": { "type": "integer", "description": "epoch seconds lower bound on ingested_at; combined with the cursor (max wins)" },
+                    "channel": { "type": "string", "description": "channel id or name to scope to" },
+                    "limit": { "type": "integer", "default": 50, "description": "1-500" }
+                }
+            },
+            "annotations": read_only()
+        },
+        {
+            "name": "get_cursor",
+            "description": "Read an agent's triage cursor (#87): the ingested_at watermark up to which it has drained the queue. 0 when never set. Read-only, local.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent": { "type": "string", "default": "default" }
+                }
+            },
+            "annotations": read_only()
+        },
+        {
+            "name": "set_cursor",
+            "description": "Advance an agent's triage cursor (#87) to a new ingested_at watermark after draining the queue. Explicit on purpose — a crashed run must not skip messages, so advance only after processing everything get_triage_queue returned (use its max_ingested_at). Audited in data_actions. Local only.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent": { "type": "string", "default": "default" },
+                    "ingested_at": { "type": "integer", "description": "epoch seconds watermark (typically max_ingested_at from the drained queue page)" }
+                },
+                "required": ["ingested_at"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": false, "openWorldHint": false })
+        },
+        {
             "name": "search_slack",
             "description": "Org-wide search using Slack's OWN search (not just what Slacker has stored): drives the live Slack tab's search box and scrapes the result rows. Returns { query, count, results:[{channel, ts, user, text, permalink}] }. Needs a connected Slack tab; results are limited to what renders (virtualized). Note: this changes what the Slack tab is showing.",
             "inputSchema": {
@@ -1254,6 +1293,68 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             Ok(json!({ "decisions": rows, "next_cursor": next }))
         }
 
+        // Triage queue + per-agent cursor (#87). Queue and cursor reads go direct to SQLite;
+        // the cursor write rides the control socket so the daemon stays the only writer.
+        "get_triage_queue" => {
+            let agent = s("agent").unwrap_or_else(|| "default".into());
+            let cursor = db::get_triage_cursor(db, &agent).await?;
+            let since = i("since").unwrap_or(0).max(cursor);
+            let limit = i("limit").unwrap_or(50).clamp(1, 500);
+            let channel_id = match s("channel") {
+                Some(c) => Some(db::resolve_channel(db, &c).await?.unwrap_or(c)),
+                None => None,
+            };
+            let rows =
+                db::triage_queue(db, s("me").as_deref(), since, channel_id.as_deref(), limit)
+                    .await?;
+            let max_ingested = rows.iter().map(|r| r.ingested_at).max();
+            let mut items = Vec::with_capacity(rows.len());
+            for r in rows {
+                let source = match r.rank {
+                    1 => "alert",
+                    2 => "mention",
+                    3 => "thread",
+                    _ => "new",
+                };
+                let files = db::files_for(db, &r.channel_id, &r.ts)
+                    .await
+                    .unwrap_or_default();
+                let triage = db::get_triage(db, &r.channel_id, &r.ts).await.unwrap_or(None);
+                let mut v = serde_json::to_value(&r).unwrap_or_else(|_| json!({}));
+                if let Some(obj) = v.as_object_mut() {
+                    obj.insert("source".into(), json!(source));
+                    obj.insert("triage".into(), json!(triage));
+                    if !files.is_empty() {
+                        obj.insert("files".into(), json!(files));
+                    }
+                }
+                items.push(v);
+            }
+            let count = items.len();
+            Ok(json!({
+                "items": items,
+                "count": count,
+                "agent": agent,
+                "cursor": cursor,
+                "since": since,
+                "max_ingested_at": max_ingested,
+            }))
+        }
+        "get_cursor" => {
+            let agent = s("agent").unwrap_or_else(|| "default".into());
+            let ingested_at = db::get_triage_cursor(db, &agent).await?;
+            Ok(json!({ "agent": agent, "ingested_at": ingested_at }))
+        }
+        "set_cursor" => {
+            let ingested_at =
+                i("ingested_at").ok_or_else(|| anyhow::anyhow!("ingested_at required"))?;
+            control::call(
+                "set_cursor",
+                json!({ "agent": s("agent").unwrap_or_else(|| "default".into()), "ingested_at": ingested_at }),
+            )
+            .await
+        }
+
         // Watch / unwatch a thread (#31). Local — relay set_subscribed to the daemon.
         "watch_thread" | "unwatch_thread" => {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;
@@ -1452,7 +1553,9 @@ async fn attach_files(db: &Db, rows: Vec<slacker::models::Message>) -> Vec<Value
             }
             // Surface each message's current triage decision (#85) so the agent always sees prior
             // state and never re-judges blind. null when untriaged.
-            let triage = db::get_triage(db, &m.channel_id, &m.ts).await.unwrap_or(None);
+            let triage = db::get_triage(db, &m.channel_id, &m.ts)
+                .await
+                .unwrap_or(None);
             obj.insert("triage".into(), json!(triage));
         }
         out.push(v);

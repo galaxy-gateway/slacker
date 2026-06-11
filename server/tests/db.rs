@@ -623,9 +623,17 @@ async fn message_triage_upsert_get_delete() {
     let (_d, db) = fresh().await;
 
     // Upsert a decision, read it back.
-    db::upsert_triage(&db, "C1", "1.0", "needs_action", Some(7), "ping me", "agent")
-        .await
-        .unwrap();
+    db::upsert_triage(
+        &db,
+        "C1",
+        "1.0",
+        "needs_action",
+        Some(7),
+        "ping me",
+        "agent",
+    )
+    .await
+    .unwrap();
     let t = db::get_triage(&db, "C1", "1.0").await.unwrap().unwrap();
     assert_eq!(t.status, "needs_action");
     assert_eq!(t.goal_id, Some(7));
@@ -646,7 +654,9 @@ async fn message_triage_upsert_get_delete() {
     // Status enum rejects unknown values (input validation guard).
     assert!(slacker::models::TriageStatus::from_str("bogus").is_err());
     assert_eq!(
-        slacker::models::TriageStatus::from_str("delegated").unwrap().as_str(),
+        slacker::models::TriageStatus::from_str("delegated")
+            .unwrap()
+            .as_str(),
         "delegated"
     );
 }
@@ -655,9 +665,17 @@ async fn message_triage_upsert_get_delete() {
 async fn agent_decisions_log_and_query() {
     let (_d, db) = fresh().await;
     // Append a few decisions for one message, plus one for another.
-    db::insert_decision(&db, "C1", "1.0", Some(3), "triaged_needs_action", "look later", "")
-        .await
-        .unwrap();
+    db::insert_decision(
+        &db,
+        "C1",
+        "1.0",
+        Some(3),
+        "triaged_needs_action",
+        "look later",
+        "",
+    )
+    .await
+    .unwrap();
     db::insert_decision(&db, "C1", "1.0", None, "triaged_handled", "done", "")
         .await
         .unwrap();
@@ -696,18 +714,26 @@ async fn agent_decisions_log_and_query() {
 #[tokio::test]
 async fn triage_filters_default_reads() {
     let (_d, db) = fresh().await;
-    db::upsert_channel(&db, "C1", "general", "ws").await.unwrap();
+    db::upsert_channel(&db, "C1", "general", "ws")
+        .await
+        .unwrap();
     for ts in ["1.0", "2.0", "3.0"] {
         db::upsert_message(&db, "C1", ts, "alice", "msg", None, None, "{}")
             .await
             .unwrap();
     }
     // Triage one irrelevant, one handled, leave one untriaged + one needs_action effect.
-    db::upsert_triage(&db, "C1", "1.0", "irrelevant", None, "", "").await.unwrap();
-    db::upsert_triage(&db, "C1", "2.0", "needs_action", None, "", "").await.unwrap();
+    db::upsert_triage(&db, "C1", "1.0", "irrelevant", None, "", "")
+        .await
+        .unwrap();
+    db::upsert_triage(&db, "C1", "2.0", "needs_action", None, "", "")
+        .await
+        .unwrap();
 
     // Default history hides irrelevant/handled; needs_action + untriaged stay.
-    let def = db::channel_history(&db, "C1", &db::Page::with_limit(10)).await.unwrap();
+    let def = db::channel_history(&db, "C1", &db::Page::with_limit(10))
+        .await
+        .unwrap();
     let seen: Vec<&str> = def.iter().map(|m| m.ts.as_str()).collect();
     assert_eq!(seen, vec!["3.0", "2.0"]); // 1.0 (irrelevant) hidden
 
@@ -724,6 +750,138 @@ async fn triage_filters_default_reads() {
     assert_eq!(only[0].ts, "2.0");
 
     // recent_activity honors the same default exclusion.
-    let recent = db::recent_activity(&db, None, 10, false, None).await.unwrap();
+    let recent = db::recent_activity(&db, None, 10, false, None)
+        .await
+        .unwrap();
     assert_eq!(recent.len(), 2);
+}
+
+#[tokio::test]
+async fn triage_queue_ranks_dedupes_and_excludes() {
+    let (_d, db) = fresh().await;
+    db::upsert_channel(&db, "C1", "general", "ws")
+        .await
+        .unwrap();
+    // rank 1: root with an unacknowledged alert.
+    db::upsert_message(&db, "C1", "1.0", "a", "alerted", None, None, "")
+        .await
+        .unwrap();
+    db::insert_alert(&db, Some(1), "C1", "1.0", "match")
+        .await
+        .unwrap();
+    // rank 2: root mentioning me.
+    db::upsert_message(&db, "C1", "2.0", "b", "hey @cody look", None, None, "")
+        .await
+        .unwrap();
+    // rank 3: subscribed thread with a reply past last_seen_ts (never seen).
+    db::upsert_message(&db, "C1", "3.0", "a", "root", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "4.0", "b", "reply", Some("3.0"), None, "")
+        .await
+        .unwrap();
+    db::refresh_thread(&db, "C1", "3.0").await.unwrap();
+    db::set_thread_subscribed(&db, "C1", "3.0", true)
+        .await
+        .unwrap();
+    // rank 4: plain new root.
+    db::upsert_message(&db, "C1", "5.0", "c", "fyi", None, None, "")
+        .await
+        .unwrap();
+
+    // Ranked: alert > mention > thread reply > new roots (ts desc within rank). Roots that also
+    // matched a stronger tier keep the stronger rank (min-rank dedupe).
+    let q = db::triage_queue(&db, Some("@cody"), 0, None, 50)
+        .await
+        .unwrap();
+    let got: Vec<(&str, i64)> = q.iter().map(|i| (i.ts.as_str(), i.rank)).collect();
+    assert_eq!(
+        got,
+        vec![("1.0", 1), ("2.0", 2), ("4.0", 3), ("5.0", 4), ("3.0", 4)]
+    );
+
+    // Triaging handled hides an item (#85 rules compose); muting a thread hides root + replies.
+    db::upsert_triage(&db, "C1", "5.0", "handled", None, "", "")
+        .await
+        .unwrap();
+    db::set_thread_muted(&db, "C1", "3.0", true).await.unwrap();
+    let q = db::triage_queue(&db, Some("cody"), 0, None, 50)
+        .await
+        .unwrap();
+    let got: Vec<&str> = q.iter().map(|i| i.ts.as_str()).collect();
+    assert_eq!(got, vec!["1.0", "2.0"]);
+
+    // A muted channel drops out entirely.
+    db::upsert_channel(&db, "C2", "noise", "ws").await.unwrap();
+    db::upsert_message(&db, "C2", "9.0", "z", "spam", None, None, "")
+        .await
+        .unwrap();
+    db::set_channel_muted(&db, "C2", true).await.unwrap();
+    let q = db::triage_queue(&db, None, 0, None, 50).await.unwrap();
+    assert!(q.iter().all(|i| i.channel_id != "C2"));
+
+    // Channel scope.
+    let q = db::triage_queue(&db, Some("cody"), 0, Some("C1"), 50)
+        .await
+        .unwrap();
+    assert!(q.iter().all(|i| i.channel_id == "C1"));
+
+    // Without me, the mention tier is off: 2.0 still surfaces, but only as a plain root.
+    let q = db::triage_queue(&db, None, 0, None, 50).await.unwrap();
+    let m2 = q.iter().find(|i| i.ts == "2.0").unwrap();
+    assert_eq!(m2.rank, 4);
+}
+
+#[tokio::test]
+async fn triage_cursor_roundtrip_and_late_ingest() {
+    let (_d, db) = fresh().await;
+    // Default 0; set/get roundtrip; agents are isolated.
+    assert_eq!(db::get_triage_cursor(&db, "default").await.unwrap(), 0);
+    db::set_triage_cursor(&db, "default", 1000).await.unwrap();
+    assert_eq!(db::get_triage_cursor(&db, "default").await.unwrap(), 1000);
+    assert_eq!(db::get_triage_cursor(&db, "other").await.unwrap(), 0);
+
+    db::upsert_channel(&db, "C1", "general", "ws")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "1.0", "a", "old drained", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "a", "new", None, None, "")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE messages SET ingested_at = 900 WHERE ts = '1.0'")
+        .execute(&db)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE messages SET ingested_at = 1500 WHERE ts = '2.0'")
+        .execute(&db)
+        .await
+        .unwrap();
+
+    // Queue past the cursor: drained 1.0 (ingested 900 < 1000) gone, 2.0 present.
+    let q = db::triage_queue(&db, None, 1000, None, 50).await.unwrap();
+    assert_eq!(
+        q.iter().map(|i| i.ts.as_str()).collect::<Vec<_>>(),
+        vec!["2.0"]
+    );
+
+    // Late-scraped OLD message (ts before everything, ingested_at after the cursor) still
+    // appears: the cursor is on ingested_at, not message ts.
+    db::upsert_message(&db, "C1", "0.5", "a", "late backfill", None, None, "")
+        .await
+        .unwrap();
+    sqlx::query("UPDATE messages SET ingested_at = 2000 WHERE ts = '0.5'")
+        .execute(&db)
+        .await
+        .unwrap();
+    let q = db::triage_queue(&db, None, 1000, None, 50).await.unwrap();
+    let ts: Vec<&str> = q.iter().map(|i| i.ts.as_str()).collect();
+    assert_eq!(ts, vec!["2.0", "0.5"]); // same rank, ts desc
+
+    // After advancing the cursor past everything, the queue drains empty.
+    db::set_triage_cursor(&db, "default", 2001).await.unwrap();
+    let cur = db::get_triage_cursor(&db, "default").await.unwrap();
+    let q = db::triage_queue(&db, None, cur, None, 50).await.unwrap();
+    assert!(q.is_empty());
 }

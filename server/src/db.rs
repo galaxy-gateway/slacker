@@ -921,6 +921,98 @@ pub async fn list_decisions(
     .await?)
 }
 
+/// The ranked triage queue (#87): one call returning everything needing attention since the
+/// cursor, strongest signal first. Four sources UNIONed with a rank column — 1 unacknowledged
+/// alerts, 2 mentions of `me`, 3 new replies in subscribed (or, when `me` is set, participated)
+/// threads past `last_seen_ts`, 4 root messages — then deduped per message keeping the best rank.
+/// Global excludes compose the #85 visibility rules: muted channels, muted/excluded threads, and
+/// messages triaged irrelevant/handled. `since` is an `ingested_at` lower bound (NOT message ts):
+/// a late-scraped old message still enters the queue. Mention/participant tiers are skipped when
+/// `me` is None — identity comes from the caller, the DB stores none.
+pub async fn triage_queue(
+    db: &Db,
+    me: Option<&str>,
+    since: i64,
+    channel_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<crate::models::QueueItem>> {
+    let me = me.map(|m| m.trim_start_matches('@').to_string());
+    Ok(sqlx::query_as::<_, crate::models::QueueItem>(
+        "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at,
+                MIN(rank) AS rank
+         FROM (
+            SELECT m.id, m.channel_id, m.ts, m.user, m.text, m.thread_ts, m.permalink,
+                   m.ingested_at, 1 AS rank
+              FROM alerts a
+              JOIN messages m ON m.channel_id = a.channel_id AND m.ts = a.ts
+             WHERE a.acknowledged = 0
+            UNION ALL
+            SELECT m.id, m.channel_id, m.ts, m.user, m.text, m.thread_ts, m.permalink,
+                   m.ingested_at, 2
+              FROM messages m
+             WHERE ?1 IS NOT NULL AND m.text LIKE '%' || ?1 || '%'
+            UNION ALL
+            SELECT m.id, m.channel_id, m.ts, m.user, m.text, m.thread_ts, m.permalink,
+                   m.ingested_at, 3
+              FROM messages m
+              JOIN threads t ON t.channel_id = m.channel_id AND t.root_ts = m.thread_ts
+             WHERE m.ts != t.root_ts
+               AND m.ts > t.last_seen_ts
+               AND (t.subscribed = 1
+                    OR (?1 IS NOT NULL AND t.participants LIKE '%' || ?1 || '%'))
+            UNION ALL
+            SELECT m.id, m.channel_id, m.ts, m.user, m.text, m.thread_ts, m.permalink,
+                   m.ingested_at, 4
+              FROM messages m
+             WHERE m.thread_ts IS NULL OR m.thread_ts = m.ts
+         ) q
+         WHERE q.ingested_at >= ?2
+           AND (?3 IS NULL OR q.channel_id = ?3)
+           AND NOT EXISTS (SELECT 1 FROM channels c
+                            WHERE c.id = q.channel_id AND c.muted = 1)
+           AND NOT EXISTS (SELECT 1 FROM threads tx
+                            WHERE tx.channel_id = q.channel_id
+                              AND tx.root_ts = COALESCE(q.thread_ts, q.ts)
+                              AND (tx.muted = 1 OR tx.excluded = 1))
+           AND NOT EXISTS (SELECT 1 FROM message_triage mt
+                            WHERE mt.channel_id = q.channel_id AND mt.ts = q.ts
+                              AND mt.status IN ('irrelevant','handled'))
+         GROUP BY q.channel_id, q.ts
+         ORDER BY MIN(rank) ASC, q.ts DESC
+         LIMIT ?4",
+    )
+    .bind(me)
+    .bind(since)
+    .bind(channel_id)
+    .bind(limit)
+    .fetch_all(db)
+    .await?)
+}
+
+/// Per-agent triage cursor (#87): the `ingested_at` watermark up to which an agent has drained
+/// the queue. Stored as a `settings` row `triage_cursor:<agent>`; 0 when never set. Advanced
+/// explicitly by the agent (never auto) so a crashed run cannot skip messages.
+pub async fn get_triage_cursor(db: &Db, agent: &str) -> Result<i64> {
+    let v: Option<String> =
+        sqlx::query_scalar("SELECT value FROM settings WHERE key = 'triage_cursor:' || ?1")
+            .bind(agent)
+            .fetch_optional(db)
+            .await?;
+    Ok(v.and_then(|s| s.parse().ok()).unwrap_or(0))
+}
+
+pub async fn set_triage_cursor(db: &Db, agent: &str, ingested_at: i64) -> Result<()> {
+    sqlx::query(
+        "INSERT INTO settings (key, value) VALUES ('triage_cursor:' || ?1, ?2)
+         ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+    )
+    .bind(agent)
+    .bind(ingested_at.to_string())
+    .execute(db)
+    .await?;
+    Ok(())
+}
+
 // --- Hard purge (#56) ---
 // Per-scope WHERE clauses over (?1 = channel_id, ?2 = id). `id` is unused for channel scope.
 // Returned as (messages, reactions, threads?, files); threads is None for message scope.

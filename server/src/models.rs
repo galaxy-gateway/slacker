@@ -285,6 +285,23 @@ pub struct AgentDecision {
     pub created_at: i64,
 }
 
+/// One ranked triage-queue row (#87): a message plus the strongest signal that put it in the
+/// queue. rank: 1 = unacknowledged alert, 2 = mention of the user, 3 = new reply in a watched or
+/// participated thread, 4 = new root message. The `source` label is derived from rank at the MCP
+/// layer.
+#[derive(Debug, Clone, Serialize, FromRow)]
+pub struct QueueItem {
+    pub id: i64,
+    pub channel_id: String,
+    pub ts: String,
+    pub user: String,
+    pub text: String,
+    pub thread_ts: Option<String>,
+    pub permalink: Option<String>,
+    pub ingested_at: i64,
+    pub rank: i64,
+}
+
 /// Triage status enum (#83). Parsed from MCP input so unknown statuses are rejected before any
 /// write. Stored as its canonical snake_case string. `irrelevant` and `handled` are the ones the
 /// read tools (#85) exclude by default; the rest stay in the active view.

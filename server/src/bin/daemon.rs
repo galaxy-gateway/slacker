@@ -728,9 +728,16 @@ impl State {
         let goal_id = args.get("goal_id").and_then(|v| v.as_i64());
         let reason = args.get("reason").and_then(|v| v.as_str()).unwrap_or("");
         db::upsert_triage(&self.db, channel, ts, status.as_str(), goal_id, reason, "").await?;
-        db::record_data_action(&self.db, "triage", "message", Some(channel), Some(ts), status.as_str())
-            .await
-            .ok();
+        db::record_data_action(
+            &self.db,
+            "triage",
+            "message",
+            Some(channel),
+            Some(ts),
+            status.as_str(),
+        )
+        .await
+        .ok();
         // Every triage mutation leaves a decision-log row (#84) — the auditable judgement history.
         db::insert_decision(
             &self.db,
@@ -761,7 +768,10 @@ impl State {
             .and_then(|v| v.as_array())
             .ok_or_else(|| anyhow!("bulk_triage requires items"))?;
         if items.len() > 200 {
-            return Err(anyhow!("bulk_triage caps at 200 items, got {}", items.len()));
+            return Err(anyhow!(
+                "bulk_triage caps at 200 items, got {}",
+                items.len()
+            ));
         }
         let mut n = 0u64;
         for it in items {
@@ -818,6 +828,31 @@ impl State {
             .await
             .ok();
         Ok(json!({ "ok": true, "deleted": n }))
+    }
+
+    /// Advance an agent's triage cursor (#87). Pure DB write (settings row), audited in
+    /// data_actions. The agent advances it explicitly after draining the queue — never auto.
+    async fn set_cursor(&self, args: Value) -> Result<Value> {
+        let agent = args
+            .get("agent")
+            .and_then(|v| v.as_str())
+            .unwrap_or("default");
+        let ingested_at = args
+            .get("ingested_at")
+            .and_then(|v| v.as_i64())
+            .ok_or_else(|| anyhow!("set_cursor requires ingested_at (epoch seconds)"))?;
+        db::set_triage_cursor(&self.db, agent, ingested_at).await?;
+        db::record_data_action(
+            &self.db,
+            "set_cursor",
+            "cursor",
+            None,
+            Some(agent),
+            &format!("ingested_at={ingested_at}"),
+        )
+        .await
+        .ok();
+        Ok(json!({ "ok": true, "agent": agent, "ingested_at": ingested_at }))
     }
 
     /// Mark a thread seen (#33). MCP resolves the channel to an id and relays here via the control
@@ -938,7 +973,11 @@ impl State {
                         .or_else(|| args.get("ts"))
                         .and_then(|v| v.as_str())
                         .unwrap_or("");
-                    let act = if action == "add_reaction" { "reacted" } else { "replied" };
+                    let act = if action == "add_reaction" {
+                        "reacted"
+                    } else {
+                        "replied"
+                    };
                     db::insert_decision(&self.db, &cid, ts, None, act, reason, "")
                         .await
                         .ok();
@@ -1042,6 +1081,8 @@ async fn main() -> Result<()> {
                     "triage_message" => st.triage_message(args).await,
                     "bulk_triage" => st.bulk_triage(args).await,
                     "untriage_message" => st.untriage_message(args).await,
+                    // Per-agent triage cursor (#87) — pure DB write, audited.
+                    "set_cursor" => st.set_cursor(args).await,
                     // Retention policy (#59) — read / write / run the auto-cleanup. Local.
                     "get_retention_config" => Ok(json!(db::get_retention_config(&st.db).await?)),
                     "set_retention_config" => st.set_retention_config(args).await,

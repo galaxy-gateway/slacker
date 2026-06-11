@@ -86,8 +86,24 @@ The semantic layer that lets an agent know what *matters*, built on top of the s
   `needs_action`/`delegated`/`watching` are NOT hidden — the default view is untriaged + active.
   Still to do under #85: thread-list (`list_threads`) root exclusion and `get_channel_summary` count
   exclusion.
-- Still to land in Phase 8: goal-scoped alert rules (#86) and the triage queue + cursor (#87). See
-  the issues for the design; ordering is goals → triage → decisions → filtering → queue → rules.
+- **Triage queue + per-agent cursor (#87)** — `get_triage_queue` returns the ranked worklist in one
+  call: a single `db.rs` UNION query over four sources with a rank column — 1 unacknowledged alerts,
+  2 mentions of `me`, 3 new replies in subscribed (or, with `me`, participated) threads past
+  `last_seen_ts`, 4 new root messages — deduped per message keeping the strongest rank, ordered rank
+  then ts. It composes the #85 visibility rules: muted channels/threads, excluded threads, and
+  `irrelevant`/`handled` triage are all excluded. Each item carries a `source` tag
+  (alert | mention | thread | new) plus the usual `triage` and `files[]`. Identity (`me`) comes from
+  the caller — the DB stores none, so the mention/participant tiers are off without it.
+  The cursor is a `settings` row `triage_cursor:<agent>` holding an **`ingested_at`** watermark
+  (NOT message ts — a late-scraped old message must still enter the queue). `get_triage_queue`
+  starts from `max(since, cursor)` and returns `max_ingested_at`; the agent advances explicitly via
+  `set_cursor` after draining (never auto — a crashed run must not skip messages). Reads go direct
+  to SQLite; `set_cursor` rides the control socket and is audited in `data_actions`
+  (`scope='cursor'`). The default agent label is `default`; Phase 9 attribution (#88) supplies real
+  session names. The wake loop: `get_triage_queue` → triage/act on each item → `set_cursor` with the
+  returned `max_ingested_at`.
+- Still to land in Phase 8: goal-scoped alert rules (#86) — `get_triage_queue` gains a `goal_id`
+  filter once alerts carry one. See the issue for the design.
 
 ## Lifecycle gotchas
 
