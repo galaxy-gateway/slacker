@@ -89,6 +89,7 @@ pub async fn open(path: &std::path::Path) -> Result<Db> {
         include_str!("../migrations/0011_triage.sql"),
         include_str!("../migrations/0012_agent_decisions.sql"),
         include_str!("../migrations/0013_attribution.sql"),
+        include_str!("../migrations/0014_queue.sql"),
     ] {
         // Strip `--` line comments before splitting on ';' — otherwise a semicolon inside a comment
         // (e.g. "additive column; the loader …") splits a statement mid-way. None of our migrations
@@ -1596,11 +1597,14 @@ pub async fn set_write_config(db: &Db, cfg: &WriteConfig) -> Result<()> {
     Ok(())
 }
 
-/// Count non-blocked write attempts in the trailing `window_secs` (for rate limiting).
+/// Count write attempts that consumed rate budget in the trailing `window_secs`. Explicit status
+/// allowlist (#89): parked queue states (queued/rejected/expired/canceled) must not eat the rate
+/// limit — only attempts that reached (or simulated reaching) Slack count.
 pub async fn count_recent_writes(db: &Db, window_secs: i64) -> Result<i64> {
     Ok(sqlx::query_scalar(
         "SELECT COUNT(*) FROM outbound_actions
-         WHERE status NOT IN ('blocked','failed') AND created_at >= strftime('%s','now') - ?1",
+         WHERE status IN ('proposed','dry_run','sent')
+           AND created_at >= strftime('%s','now') - ?1",
     )
     .bind(window_secs)
     .fetch_one(db)
@@ -1637,18 +1641,113 @@ pub async fn record_outbound(
 pub async fn list_outbound(
     db: &Db,
     agent: Option<&str>,
+    status: Option<&str>,
     limit: i64,
 ) -> Result<Vec<OutboundAction>> {
     Ok(sqlx::query_as::<_, OutboundAction>(
-        "SELECT id, action, channel, text, status, reason, agent, session_id, created_at
+        "SELECT id, action, channel, text, status, reason, agent, session_id, args_json, created_at
          FROM outbound_actions
          WHERE (?1 IS NULL OR agent = ?1)
-         ORDER BY created_at DESC, id DESC LIMIT ?2",
+           AND (?2 IS NULL OR status = ?2)
+         ORDER BY created_at DESC, id DESC LIMIT ?3",
     )
     .bind(agent)
+    .bind(status)
     .bind(limit)
     .fetch_all(db)
     .await?)
+}
+
+// ---- approval queue (#89) ----
+
+/// Park a gated write as `queued` (#89), keeping the full args so approval can execute the exact
+/// proposed action later. Returns the queue row id the agent polls/cancels by.
+pub async fn record_queued(
+    db: &Db,
+    action: &str,
+    channel: Option<&str>,
+    text: Option<&str>,
+    args_json: &str,
+    ident: &crate::control::Identity,
+) -> Result<i64> {
+    let res = sqlx::query(
+        "INSERT INTO outbound_actions (action, channel, text, status, reason, agent, session_id, args_json)
+         VALUES (?1, ?2, ?3, 'queued', 'awaiting human approval', ?4, ?5, ?6)",
+    )
+    .bind(action)
+    .bind(channel)
+    .bind(text)
+    .bind(&ident.agent)
+    .bind(&ident.session_id)
+    .bind(args_json)
+    .execute(db)
+    .await?;
+    Ok(res.last_insert_rowid())
+}
+
+/// One audit row by id (#89) — approval/cancel loads the queued row before acting on it.
+pub async fn get_outbound(db: &Db, id: i64) -> Result<Option<OutboundAction>> {
+    Ok(sqlx::query_as::<_, OutboundAction>(
+        "SELECT id, action, channel, text, status, reason, agent, session_id, args_json, created_at
+         FROM outbound_actions WHERE id = ?1",
+    )
+    .bind(id)
+    .fetch_optional(db)
+    .await?)
+}
+
+/// All writes awaiting approval, oldest first (the order a human should review them in).
+pub async fn list_queued(db: &Db) -> Result<Vec<OutboundAction>> {
+    Ok(sqlx::query_as::<_, OutboundAction>(
+        "SELECT id, action, channel, text, status, reason, agent, session_id, args_json, created_at
+         FROM outbound_actions WHERE status = 'queued'
+         ORDER BY created_at ASC, id ASC",
+    )
+    .fetch_all(db)
+    .await?)
+}
+
+/// Transition a queued row to a terminal status (#89). Guarded on `status = 'queued'` so two
+/// concurrent resolutions (or a resolve racing the TTL sweep) cannot double-fire — exactly one
+/// caller sees rows_affected = 1. Also clears args_json: once resolved the payload is dead weight
+/// and there is no reason to keep a ready-to-send action lying around.
+pub async fn resolve_queued_status(db: &Db, id: i64, status: &str, reason: &str) -> Result<bool> {
+    let res = sqlx::query(
+        "UPDATE outbound_actions SET status = ?2, reason = ?3, args_json = ''
+         WHERE id = ?1 AND status = 'queued'",
+    )
+    .bind(id)
+    .bind(status)
+    .bind(reason)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected() == 1)
+}
+
+/// Unguarded status/reason update (#89) — only for finishing an approval the caller already
+/// claimed via `resolve_queued_status` (e.g. flipping the optimistic `sent` to `failed` when the
+/// relay errored). Everything else must go through the guarded transition.
+pub async fn set_outbound_status(db: &Db, id: i64, status: &str, reason: &str) -> Result<()> {
+    sqlx::query("UPDATE outbound_actions SET status = ?2, reason = ?3 WHERE id = ?1")
+        .bind(id)
+        .bind(status)
+        .bind(reason)
+        .execute(db)
+        .await?;
+    Ok(())
+}
+
+/// Expire queued writes older than the TTL (#89). Returns how many expired.
+pub async fn expire_queued(db: &Db, ttl_secs: i64) -> Result<u64> {
+    let res = sqlx::query(
+        "UPDATE outbound_actions
+         SET status = 'expired', reason = 'queued write expired before approval', args_json = ''
+         WHERE status = 'queued' AND created_at < strftime('%s','now') - ?1",
+    )
+    .bind(ttl_secs)
+    .execute(db)
+    .await?;
+    Ok(res.rows_affected())
 }
 
 /// Top-reacted messages (#16), optionally scoped to a channel, by summed reaction count.

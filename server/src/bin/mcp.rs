@@ -334,16 +334,29 @@ fn tool_defs() -> Value {
         },
         {
             "name": "list_outbound_actions",
-            "description": "Audit log of outbound write attempts (proposed/dry_run/sent/blocked), newest first. Rows carry attribution (#88): agent (SLACKER_AGENT_NAME of the caller, empty pre-attribution) and session_id.",
+            "description": "Audit log of outbound write attempts, newest first. status: proposed | dry_run | sent | blocked | failed | queued | rejected | expired | canceled (#89). Rows carry attribution (#88): agent (SLACKER_AGENT_NAME of the caller, empty pre-attribution) and session_id. Filter status=queued to see writes awaiting human approval.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "limit": { "type": "integer", "default": 50, "description": "1-1000" },
-                    "agent": { "type": "string", "description": "only this agent's writes (#88)" }
+                    "agent": { "type": "string", "description": "only this agent's writes (#88)" },
+                    "status": { "type": "string", "description": "only this status, e.g. queued (#89)" }
                 }
             },
             "outputSchema": list_output_schema(),
             "annotations": read_only()
+        },
+        {
+            "name": "cancel_queued",
+            "description": "Withdraw one of YOUR OWN queued writes (#89) before a human resolves it — e.g. the thread moved on and the proposed reply is stale. Ownership is attribution-checked (#88): same session, or same SLACKER_AGENT_NAME. There is deliberately no approve tool — approval is human-only, in the extension popup.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "id": { "type": "integer", "description": "queued write id (from send result or list_outbound_actions status=queued)" }
+                },
+                "required": ["id"]
+            },
+            "annotations": json!({ "readOnlyHint": false, "destructiveHint": true, "openWorldHint": false })
         },
         {
             "name": "preview_write",
@@ -1077,9 +1090,17 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
         "list_outbound_actions" => {
             let limit = i("limit").unwrap_or(50).clamp(1, 1000);
             Ok(envelope(
-                db::list_outbound(db, s("agent").as_deref(), limit).await?,
+                db::list_outbound(db, s("agent").as_deref(), s("status").as_deref(), limit)
+                    .await?,
                 None,
             ))
+        }
+
+        // Withdraw own queued write (#89). Approval is human-only (popup) — by design there is
+        // no approve tool here.
+        "cancel_queued" => {
+            let id = i("id").ok_or_else(|| anyhow::anyhow!("id required"))?;
+            control::call("cancel_queued", json!({ "id": id })).await
         }
 
         // Run a proposed write through the safety gate (records an audit row); returns the policy

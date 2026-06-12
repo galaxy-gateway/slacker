@@ -13,7 +13,8 @@ const SLACKER_PROTOCOL = {
   // v6 (#69): adds query_stats / stats
   // v6 (additive, no bump): thread frames may carry source: "threads_page" — the daemon
   // auto-subscribes threads ingested from the aggregated Threads view
-  VERSION: 6,
+  // v7 (#89): adds query_queued / resolve_queued / queued_list for the approval queue
+  VERSION: 7,
 
   // extension -> daemon
   HELLO: "hello",
@@ -27,6 +28,8 @@ const SLACKER_PROTOCOL = {
   QUERY_STORED: "query_stored",
   QUERY_THREAD_STATE: "query_thread_state",
   QUERY_STATS: "query_stats",
+  QUERY_QUEUED: "query_queued",
+  RESOLVE_QUEUED: "resolve_queued",
   PING: "ping",
 
   // daemon -> extension
@@ -37,6 +40,7 @@ const SLACKER_PROTOCOL = {
   STORED_RESULT: "stored_result",
   THREAD_STATE: "thread_state",
   STATS: "stats",
+  QUEUED_LIST: "queued_list",
 
   // default daemon endpoint
   WS_URL: "ws://127.0.0.1:8765",

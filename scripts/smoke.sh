@@ -102,4 +102,66 @@ H_ALL=$(hist_count ',"include_triaged":true')
 [ "$H_ALL" -gt "$H_DEF" ] || { echo "FAIL: include_triaged ($H_ALL) should exceed default ($H_DEF) after triaging one message"; exit 1; }
 echo "channel_history default=$H_DEF include_triaged=$H_ALL"
 
+echo "--- approval queue (#89) ---"
+# One node process plays both human (WS popup frames) and extension (answers relayed commands):
+# 1. set mode=queue; MCP send_message parks as queued (nothing relayed).
+# 2. resolve_queued approve=true → daemon re-gates + relays; the fake extension acks; status sent.
+# 3. second queued write rejected → never relayed, status rejected.
+node - "$ADDR" "$MCP" "$DB" "$CTRL" <<'JS'
+const [addr, MCP, DB, CTRL] = process.argv.slice(2);
+const { execFileSync } = require('child_process');
+const ws = new WebSocket(`ws://${addr}`);
+const send = (type, data) => ws.send(JSON.stringify(data === undefined ? { type } : { type, data }));
+const fail = (msg) => { console.error('FAIL:', msg); process.exit(1); };
+const mcpWrite = (text) => {
+  const req = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+    params: { name: 'send_message', arguments: { channel: 'C123', text } } });
+  const out = execFileSync(MCP, [], {
+    input: req + '\n',
+    env: { ...process.env, SLACKER_DB: DB, SLACKER_CONTROL: CTRL, SLACKER_AGENT_NAME: 'smoke-agent' },
+  }).toString();
+  return JSON.parse(out.split('\n').find(l => l.trim())).result.structuredContent;
+};
+let relayed = [];
+let phase = 'queue';
+ws.onmessage = (e) => {
+  const m = JSON.parse(e.data);
+  if (m.type === 'command') {
+    relayed.push(m.data.action);
+    send('command_result', { id: m.data.id, ok: true, data: { sent: true } });
+  }
+};
+ws.onopen = async () => {
+  send('hello', { workspace: 'acme.slack.com', user: 'cody', protocol_version: 7 });
+  send('set_write_config', { enabled: true, dry_run: false, mode: 'queue', allowlist: [], block_broadcast: true, rate_per_min: 10 });
+  await new Promise(r => setTimeout(r, 300));
+
+  const q1 = mcpWrite('queued then approved');
+  if (!q1.queued || !q1.id) fail('expected queued result, got ' + JSON.stringify(q1));
+  if (relayed.length) fail('queued write reached the extension before approval');
+  console.log('queued id=' + q1.id + ', nothing relayed');
+
+  send('resolve_queued', { id: q1.id, approve: true });
+  await new Promise(r => setTimeout(r, 800));
+  if (relayed.join() !== 'send_message') fail('approve should relay exactly one send_message, got [' + relayed + ']');
+  console.log('approved -> relayed send_message');
+
+  const q2 = mcpWrite('queued then rejected');
+  if (!q2.queued) fail('second write should queue');
+  send('resolve_queued', { id: q2.id, approve: false, reason: 'not now' });
+  await new Promise(r => setTimeout(r, 500));
+  if (relayed.length !== 1) fail('reject must not relay anything');
+  console.log('rejected -> nothing relayed');
+  process.exit(0);
+};
+setTimeout(() => fail('approval queue scenario timed out'), 8000);
+JS
+
+QSTATES=$(sqlite3 "$DB" "select status from outbound_actions where action='send_message' and status in ('sent','rejected') order by id;")
+[ "$QSTATES" = "sent
+rejected" ] || { echo "FAIL: expected statuses sent+rejected, got '$QSTATES'"; exit 1; }
+QAGENT=$(sqlite3 "$DB" "select agent from outbound_actions where status='rejected';")
+[ "$QAGENT" = "smoke-agent" ] || { echo "FAIL: queued row not attributed, got '$QAGENT'"; exit 1; }
+echo "queue lifecycle: queued -> approved/sent + rejected, attributed to $QAGENT"
+
 echo "PASS"

@@ -560,13 +560,13 @@ async fn write_config_and_audit_round_trip() {
     )
     .await
     .unwrap();
-    let log = db::list_outbound(&db, None, 10).await.unwrap();
+    let log = db::list_outbound(&db, None, None, 10).await.unwrap();
     assert_eq!(log.len(), 2);
     // Recent non-blocked count (for rate limiting) excludes the blocked row.
     assert_eq!(db::count_recent_writes(&db, 3600).await.unwrap(), 1);
 
     // Agent filter returns only that agent's rows, attribution intact.
-    let mine = db::list_outbound(&db, Some("triage-cron"), 10)
+    let mine = db::list_outbound(&db, Some("triage-cron"), None, 10)
         .await
         .unwrap();
     assert_eq!(mine.len(), 1);
@@ -904,4 +904,73 @@ async fn triage_cursor_roundtrip_and_late_ingest() {
     let cur = db::get_triage_cursor(&db, "default").await.unwrap();
     let q = db::triage_queue(&db, None, cur, None, 50).await.unwrap();
     assert!(q.is_empty());
+}
+
+#[tokio::test]
+async fn approval_queue_lifecycle() {
+    let (_d, db) = fresh().await;
+    let agent = slacker::control::Identity {
+        agent: "triage-cron".into(),
+        session_id: "mcp-1-100".into(),
+    };
+
+    // Park a write; it shows up in the queue with its executable args intact.
+    let id = db::record_queued(
+        &db,
+        "send_message",
+        Some("C1"),
+        Some("deploy done"),
+        r#"{"action":"send_message","channel":"C1","text":"deploy done"}"#,
+        &agent,
+    )
+    .await
+    .unwrap();
+    let q = db::list_queued(&db).await.unwrap();
+    assert_eq!(q.len(), 1);
+    assert_eq!(q[0].id, id);
+    assert_eq!(q[0].agent, "triage-cron");
+    assert!(q[0].args_json.contains("send_message"));
+
+    // Queued rows do NOT consume rate budget (#89).
+    assert_eq!(db::count_recent_writes(&db, 3600).await.unwrap(), 0);
+
+    // Guarded transition fires exactly once — the loser of a race sees false.
+    assert!(
+        db::resolve_queued_status(&db, id, "rejected", "human said no")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !db::resolve_queued_status(&db, id, "sent", "double resolve")
+            .await
+            .unwrap()
+    );
+    let row = db::get_outbound(&db, id).await.unwrap().unwrap();
+    assert_eq!(row.status, "rejected");
+    assert_eq!(row.args_json, ""); // payload cleared on resolution
+    assert!(db::list_queued(&db).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn approval_queue_ttl_expiry() {
+    let (_d, db) = fresh().await;
+    let agent = slacker::control::Identity::default();
+    let id = db::record_queued(&db, "send_message", Some("C1"), Some("stale"), "{}", &agent)
+        .await
+        .unwrap();
+    // Fresh row survives a 1h TTL sweep.
+    assert_eq!(db::expire_queued(&db, 3600).await.unwrap(), 0);
+    // Backdate it past the TTL; the sweep expires it without sending.
+    sqlx::query("UPDATE outbound_actions SET created_at = created_at - 7200 WHERE id = ?1")
+        .bind(id)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(db::expire_queued(&db, 3600).await.unwrap(), 1);
+    let row = db::get_outbound(&db, id).await.unwrap().unwrap();
+    assert_eq!(row.status, "expired");
+    // Expired is terminal: a late resolve cannot revive it.
+    assert!(!db::resolve_queued_status(&db, id, "sent", "too late")
+        .await
+        .unwrap());
 }

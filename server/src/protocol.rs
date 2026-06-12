@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 /// v4 (#58): adds `query_stored` / `stored_result` for the backed-up indicator.
 /// v5 (#65): adds `query_thread_state` / `thread_state`.
 /// v6 (#69): adds `query_stats` / `stats`.
-pub const PROTOCOL_VERSION: u32 = 6;
+/// v7 (#89): adds `query_queued` / `resolve_queued` / `queued_list` for the approval queue.
+pub const PROTOCOL_VERSION: u32 = 7;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -37,6 +38,21 @@ pub enum Inbound {
     QueryThreadState(QueryThreadState),
     /// Ask for store metrics (#69). Daemon replies `stats`.
     QueryStats,
+    /// Ask for the approval queue (#89). Daemon replies `queued_list`.
+    QueryQueued,
+    /// Resolve one queued write from the popup (#89): approve (re-gate + relay) or reject.
+    /// HUMAN-ONLY by construction — this frame exists on the extension WS, not the control
+    /// socket, so no MCP agent can approve its own writes. Daemon replies `queued_list`.
+    ResolveQueued(ResolveQueued),
+}
+
+/// Approve or reject one queued write (#89).
+#[derive(Debug, Clone, Deserialize)]
+pub struct ResolveQueued {
+    pub id: i64,
+    pub approve: bool,
+    #[serde(default)]
+    pub reason: String,
 }
 
 /// Ask the muted/excluded/subscribed flags for a thread (#65).
@@ -196,6 +212,28 @@ pub enum Outbound {
     ThreadState(ThreadStateResult),
     /// Reply to `query_stats`: store metrics (#69).
     Stats(StatsResult),
+    /// Reply to `query_queued` / pushed after `resolve_queued` (#89): writes awaiting approval.
+    QueuedList(QueuedList),
+}
+
+/// The approval queue (#89), oldest first. `ttl_secs` lets the popup show time-to-expiry.
+#[derive(Debug, Clone, Serialize)]
+pub struct QueuedList {
+    pub items: Vec<QueuedWrite>,
+    pub ttl_secs: i64,
+}
+
+/// One write awaiting human approval (#89). No args payload — the popup shows intent
+/// (who/where/what); the daemon keeps the executable args server-side.
+#[derive(Debug, Clone, Serialize)]
+pub struct QueuedWrite {
+    pub id: i64,
+    pub action: String,
+    pub channel: String,
+    pub text: String,
+    /// Proposing agent (#88 attribution), empty if the session was unnamed.
+    pub agent: String,
+    pub created_at: i64,
 }
 
 #[derive(Debug, Clone, Serialize)]

@@ -101,13 +101,26 @@
           <label class="ck"><input type="checkbox" id="w-broadcast" checked /> Block @channel/@here/@everyone</label>
 
           <div class="zone-label danger-zone">Danger zone</div>
-          <label class="ck"><input type="checkbox" id="w-skipconfirm" /> Skip in-page confirm (send LIVE without asking)</label>
+          <label class="fld">Approval mode
+            <select id="w-mode">
+              <option value="confirm">confirm — in-page dialog per write</option>
+              <option value="queue">queue — writes wait for approval below</option>
+              <option value="auto">auto — send live, no human step</option>
+            </select>
+          </label>
           <label class="fld">Allowlist (channels, comma — empty = all)
             <input type="text" id="w-allow" placeholder="general, C012ABC" />
           </label>
           <label class="fld">Rate limit / min
             <input type="number" id="w-rate" min="0" value="10" />
           </label>
+
+          <div class="zone-label">Approval queue</div>
+          <div class="muted" id="q-empty">No writes waiting for approval.</div>
+          <ul id="q-list"></ul>
+          <div class="row">
+            <button id="q-approve-all" hidden>Approve all</button>
+          </div>
         </section>
 
         <section data-tab="alerts" hidden>

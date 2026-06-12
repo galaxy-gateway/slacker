@@ -383,7 +383,7 @@ function refreshThreadsBackfill() {
 const wEnabled = document.getElementById("w-enabled");
 const wDryrun = document.getElementById("w-dryrun");
 const wBroadcast = document.getElementById("w-broadcast");
-const wSkipConfirm = document.getElementById("w-skipconfirm");
+const wMode = document.getElementById("w-mode");
 const wAllow = document.getElementById("w-allow");
 const wRate = document.getElementById("w-rate");
 const wPolicy = document.getElementById("w-policy");
@@ -402,7 +402,10 @@ function renderWritePolicy() {
     label = "Enabled · dry-run (won't send)";
   } else {
     mode = "live";
-    label = c.skip_confirm ? "LIVE writes · no confirm" : "LIVE writes";
+    label =
+      c.mode === "auto" ? "LIVE writes · auto (no human step)" :
+      c.mode === "queue" ? "LIVE writes · queued for approval" :
+      "LIVE writes";
   }
   wPolicy.className = "policy " + mode;
   wPolicyState.textContent = label;
@@ -414,7 +417,10 @@ function renderWritePolicy() {
     "allowed: " + (c.allowlist.length ? c.allowlist.join(", ") : "all channels"),
     "limit " + (c.rate_per_min || 0) + "/min",
     c.block_broadcast ? "@broadcast blocked" : "@broadcast ALLOWED",
-    c.dry_run ? "dry-run" : c.skip_confirm ? "no confirm" : "confirm required",
+    c.dry_run ? "dry-run" :
+      c.mode === "auto" ? "auto-send" :
+      c.mode === "queue" ? "approval queue" :
+      "confirm required",
   ].join(" · ");
 }
 
@@ -423,7 +429,8 @@ function readWriteConfig() {
     enabled: wEnabled.checked,
     dry_run: wDryrun.checked,
     block_broadcast: wBroadcast.checked,
-    skip_confirm: wSkipConfirm.checked,
+    mode: wMode.value, // confirm | queue | auto (#89)
+    skip_confirm: wMode.value === "auto", // legacy mirror for older daemons
     allowlist: wAllow.value
       .split(",")
       .map((s) => s.trim())
@@ -442,7 +449,7 @@ function pushWriteConfig() {
   updateRailBadges();
 }
 
-[wEnabled, wDryrun, wBroadcast, wSkipConfirm, wAllow, wRate].forEach((el) =>
+[wEnabled, wDryrun, wBroadcast, wMode, wAllow, wRate].forEach((el) =>
   el.addEventListener("change", pushWriteConfig)
 );
 
@@ -452,12 +459,80 @@ chrome.storage.local.get(["slackerWriteConfig"], (r) => {
   wEnabled.checked = !!c.enabled;
   wDryrun.checked = c.dry_run !== false;
   wBroadcast.checked = c.block_broadcast !== false;
-  wSkipConfirm.checked = !!c.skip_confirm;
+  // Mode (#89), deriving from the legacy skip_confirm flag for configs saved before it existed.
+  wMode.value = ["confirm", "queue", "auto"].includes(c.mode)
+    ? c.mode
+    : c.skip_confirm ? "auto" : "confirm";
   wAllow.value = (c.allowlist || []).join(", ");
   wRate.value = c.rate_per_min ?? 10;
   renderWritePolicy();
 });
 renderWritePolicy();
+
+// --- Approval queue (#89) ---
+// Renders from slackerQueuedWrites (set by the service worker on queued_list frames). Approving
+// or rejecting sends resolve_queued via the SW; the daemon answers with the refreshed queue, so
+// the list always re-renders from daemon truth, never optimistic local state.
+const qList = document.getElementById("q-list");
+const qEmpty = document.getElementById("q-empty");
+const qApproveAll = document.getElementById("q-approve-all");
+
+function ago(epoch) {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - epoch);
+  if (s < 60) return s + "s ago";
+  if (s < 3600) return Math.floor(s / 60) + "m ago";
+  return Math.floor(s / 3600) + "h ago";
+}
+
+function resolveQueued(id, approve) {
+  chrome.runtime.sendMessage({ cmd: "resolveQueued", id, approve });
+}
+
+function renderQueue(q) {
+  const items = (q && q.items) || [];
+  qList.textContent = "";
+  qEmpty.hidden = items.length > 0;
+  qApproveAll.hidden = items.length < 2;
+  items.forEach((it) => {
+    const li = document.createElement("li");
+    li.className = "q-item";
+    const meta = document.createElement("div");
+    meta.className = "muted";
+    meta.textContent =
+      (it.agent || "unnamed agent") + " · " + it.action + " · #" + it.channel + " · " + ago(it.created_at);
+    const text = document.createElement("div");
+    text.className = "q-text";
+    text.textContent = it.text || "(no text)";
+    const row = document.createElement("div");
+    row.className = "row";
+    const ok = document.createElement("button");
+    ok.textContent = "Approve";
+    ok.addEventListener("click", () => resolveQueued(it.id, true));
+    const no = document.createElement("button");
+    no.textContent = "Reject";
+    no.addEventListener("click", () => resolveQueued(it.id, false));
+    row.append(ok, no);
+    li.append(meta, text, row);
+    qList.append(li);
+  });
+}
+
+qApproveAll.addEventListener("click", () => {
+  chrome.storage.local.get(["slackerQueuedWrites"], (r) => {
+    ((r.slackerQueuedWrites && r.slackerQueuedWrites.items) || []).forEach((it) =>
+      resolveQueued(it.id, true)
+    );
+  });
+});
+
+chrome.storage.local.get(["slackerQueuedWrites"], (r) => renderQueue(r.slackerQueuedWrites));
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.slackerQueuedWrites) {
+    renderQueue(changes.slackerQueuedWrites.newValue);
+  }
+});
+// Ask for a fresh queue every time the popup opens.
+chrome.runtime.sendMessage({ cmd: "queryQueued" });
 
 // --- Channel rotator (#47) ---
 const rEnabled = document.getElementById("r-enabled");

@@ -121,6 +121,30 @@ mod tests {
     }
 
     #[test]
+    fn effective_mode_resolves_legacy_skip_confirm() {
+        // Explicit mode wins.
+        let cfg = WriteConfig {
+            mode: "queue".into(),
+            skip_confirm: true,
+            ..enabled()
+        };
+        assert_eq!(cfg.effective_mode(), "queue");
+        // Legacy configs without mode: skip_confirm=true → auto, else confirm.
+        let auto = WriteConfig {
+            skip_confirm: true,
+            ..enabled()
+        };
+        assert_eq!(auto.effective_mode(), "auto");
+        assert_eq!(enabled().effective_mode(), "confirm");
+        // Unknown mode string falls back to the legacy derivation, not garbage.
+        let junk = WriteConfig {
+            mode: "yolo".into(),
+            ..enabled()
+        };
+        assert_eq!(junk.effective_mode(), "confirm");
+    }
+
+    #[test]
     fn rate_limit_blocks() {
         let cfg = WriteConfig {
             rate_per_min: 3,

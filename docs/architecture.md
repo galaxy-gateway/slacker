@@ -121,6 +121,27 @@ The semantic layer that lets an agent know what *matters*, built on top of the s
   new fields and takes an `agent` filter. Register one MCP entry per agent persona, e.g.
   `claude mcp add slacker --env SLACKER_AGENT_NAME=interactive -- <bin>` vs a `triage-cron`
   registration, and identical actions stay distinguishable in the audit log.
+- **Approval queue (#89)** — the middle write mode between per-write confirm and full auto.
+  `WriteConfig.mode`: `confirm` (in-page dialog, the old default) | `queue` | `auto` (the old
+  `skip_confirm`, which is kept as a legacy field — `effective_mode()` derives the mode for
+  configs stored before it existed). In `queue` mode `execute_write` runs the gate as usual, then
+  parks the write in `outbound_actions` as status `queued` with its full `args_json` (migration
+  `0014_queue.sql`) and returns `{queued, id}` — nothing touches Slack. Write flow:
+  `MCP send_message → gate → [confirm: relay+dialog | queue: park | auto: relay] → audit`.
+  Approval is **human-only by construction**: the popup's WS frames `query_queued` /
+  `resolve_queued` (protocol v7) are the only path that can flip queued → sent; the control
+  socket deliberately has no equivalent, so no agent can approve its own writes. Approve
+  **re-runs the gate with the current policy** (a channel pulled from the allowlist after
+  queueing blocks at approval), claims the row with a guarded queued-only transition (a resolve
+  racing the TTL sweep or a double-click fires at most once), then relays with `skip_confirm`
+  (the popup click IS the confirm). Reject → `rejected`, terminal. A 60s daemon timer expires
+  rows older than `queue_ttl_secs` (default 24h) — a stale reply is worse than none. Agents get
+  exactly one queue verb: `cancel_queued` withdraws their OWN proposals (attribution-checked,
+  #88). Parked states (queued/rejected/expired/canceled) do not consume the rate limit; the
+  re-gate at approval counts only real sends. Gotcha for future write paths: resolving from the
+  WS read loop deadlocks — the approve relay round-trips a `command`/`command_result` on that
+  same socket, so `Inbound::ResolveQueued` spawns the resolution and pushes the refreshed
+  `queued_list` when it completes.
 
 ## Lifecycle gotchas
 

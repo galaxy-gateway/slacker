@@ -975,12 +975,30 @@ impl State {
             }));
         }
 
+        // Queue mode (#89): the gate passed, but instead of relaying, park the write as `queued`
+        // with its full args. A human approves/rejects from the popup; nothing touches Slack now.
+        let cfg = db::get_write_config(&self.db).await.unwrap_or_default();
+        let mode = cfg.effective_mode();
+        if mode == "queue" {
+            let id = db::record_queued(
+                &self.db,
+                &action,
+                Some(&channel),
+                Some(&text),
+                &args.to_string(),
+                ident,
+            )
+            .await?;
+            return Ok(json!({
+                "sent": false, "queued": true, "id": id, "status": "queued",
+                "reason": "queued for human approval (write policy mode=queue)",
+            }));
+        }
+
         // Allowed and live: relay to the extension's content script. Tell it whether to skip the
-        // in-page confirm (server-authoritative), and give a human-paced budget when it won't.
-        let skip_confirm = db::get_write_config(&self.db)
-            .await
-            .map(|c| c.skip_confirm)
-            .unwrap_or(false);
+        // in-page confirm (server-authoritative: mode=auto), and give a human-paced budget when
+        // it won't.
+        let skip_confirm = mode == "auto";
         if let Value::Object(map) = &mut args {
             map.insert("skip_confirm".into(), Value::Bool(skip_confirm));
         }
@@ -1047,6 +1065,128 @@ impl State {
                 Ok(json!({ "sent": false, "status": "failed", "error": e.to_string() }))
             }
         }
+    }
+
+    /// Resolve a queued write (#89): approve → re-run the gate (config may have changed since
+    /// queueing) and relay; reject → terminal `rejected`. HUMAN-ONLY — reachable solely from the
+    /// popup's WS `resolve_queued` frame, never from a control-socket (MCP) action, so no agent
+    /// can approve its own writes. The queued→* transition is guarded, so a resolve racing the
+    /// TTL sweep (or a double-click) fires at most once.
+    async fn resolve_queued(&self, id: i64, approve: bool, reason: &str) -> Result<Value> {
+        let row = db::get_outbound(&self.db, id)
+            .await?
+            .ok_or_else(|| anyhow!("no queued write with id {id}"))?;
+        if row.status != "queued" {
+            return Err(anyhow!(
+                "write {id} is '{}', not queued — already resolved or expired",
+                row.status
+            ));
+        }
+        if !approve {
+            let why = if reason.is_empty() {
+                "rejected by human"
+            } else {
+                reason
+            };
+            db::resolve_queued_status(&self.db, id, "rejected", why).await?;
+            return Ok(json!({ "id": id, "status": "rejected" }));
+        }
+
+        // Re-gate with TODAY's policy: a channel pulled from the allowlist (or writes disabled)
+        // after queueing must block here — approval is not a bypass.
+        let channel = row.channel.clone().unwrap_or_default();
+        let text = row.text.clone().unwrap_or_default();
+        let decision = self.evaluate_write(&channel, &text).await?;
+        if !decision.allow || decision.dry_run {
+            let why = format!("approval blocked by current policy: {}", decision.reason);
+            db::resolve_queued_status(&self.db, id, "blocked", &why).await?;
+            return Ok(json!({ "id": id, "status": "blocked", "reason": why }));
+        }
+
+        // Claim the row (queued → sent, optimistic) BEFORE relaying so a concurrent resolve or
+        // sweep cannot double-send; a relay failure overwrites to failed below.
+        let mut args: Value = serde_json::from_str(&row.args_json)
+            .map_err(|_| anyhow!("queued write {id} has no executable args"))?;
+        if !db::resolve_queued_status(&self.db, id, "sent", "approved — relaying").await? {
+            return Err(anyhow!("write {id} was resolved concurrently"));
+        }
+        // The popup approval IS the human confirm — no second in-page dialog.
+        if let Value::Object(map) = &mut args {
+            map.insert("skip_confirm".into(), Value::Bool(true));
+        }
+        match self
+            .dispatch_command_timeout(&row.action, args, COMMAND_TIMEOUT)
+            .await
+        {
+            Ok(_) => {
+                db::set_outbound_status(&self.db, id, "sent", "approved and delivered").await?;
+                Ok(json!({ "id": id, "status": "sent" }))
+            }
+            Err(e) => {
+                db::set_outbound_status(&self.db, id, "failed", &e.to_string()).await?;
+                Ok(json!({ "id": id, "status": "failed", "error": e.to_string() }))
+            }
+        }
+    }
+
+    /// Withdraw one's own queued write (#89) — the only queue transition agents get. Ownership is
+    /// checked against attribution (#88): same session id, or same non-empty agent name (a later
+    /// run of the same named agent may cancel its predecessor's stale proposal).
+    async fn cancel_queued(&self, args: Value, ident: &control::Identity) -> Result<Value> {
+        let id = args
+            .get("id")
+            .and_then(|v| v.as_i64())
+            .ok_or_else(|| anyhow!("cancel_queued requires id"))?;
+        let row = db::get_outbound(&self.db, id)
+            .await?
+            .ok_or_else(|| anyhow!("no queued write with id {id}"))?;
+        if row.status != "queued" {
+            return Err(anyhow!("write {id} is '{}', not queued", row.status));
+        }
+        let owns = (!ident.session_id.is_empty() && row.session_id == ident.session_id)
+            || (!ident.agent.is_empty() && row.agent == ident.agent);
+        if !owns {
+            return Err(anyhow!(
+                "write {id} belongs to agent '{}' — only its proposer may cancel it",
+                row.agent
+            ));
+        }
+        db::resolve_queued_status(&self.db, id, "canceled", "withdrawn by proposing agent").await?;
+        db::record_data_action(
+            &self.db,
+            "cancel_queued",
+            "outbound",
+            row.channel.as_deref(),
+            Some(&id.to_string()),
+            "",
+            ident,
+        )
+        .await
+        .ok();
+        Ok(json!({ "id": id, "status": "canceled" }))
+    }
+
+    /// The queue as the popup renders it (#89): pending writes plus the policy TTL.
+    async fn queued_list_frame(&self) -> Outbound {
+        let items = db::list_queued(&self.db).await.unwrap_or_default();
+        let ttl = db::get_write_config(&self.db)
+            .await
+            .map(|c| c.queue_ttl_secs)
+            .unwrap_or(86_400);
+        Outbound::QueuedList(slacker::protocol::QueuedList {
+            items: items
+                .into_iter()
+                .map(|r| slacker::protocol::QueuedWrite {
+                    id: r.id,
+                    action: r.action,
+                    channel: r.channel.unwrap_or_default(),
+                    text: r.text.unwrap_or_default(),
+                    agent: r.agent,
+                    created_at: r.created_at,
+                })
+                .collect(),
+            ttl_secs: ttl,
+        })
     }
 }
 
@@ -1133,6 +1273,8 @@ async fn main() -> Result<()> {
                     "untriage_message" => st.untriage_message(args, &ident).await,
                     // Per-agent triage cursor (#87) — pure DB write, audited.
                     "set_cursor" => st.set_cursor(args, &ident).await,
+                    // Withdraw own queued write (#89). Approval is NOT exposed here — popup only.
+                    "cancel_queued" => st.cancel_queued(args, &ident).await,
                     // Retention policy (#59) — read / write / run the auto-cleanup. Local.
                     "get_retention_config" => Ok(json!(db::get_retention_config(&st.db).await?)),
                     "set_retention_config" => st.set_retention_config(args).await,
@@ -1192,6 +1334,29 @@ async fn main() -> Result<()> {
                 }
                 tokio::time::sleep(Duration::from_secs(secs as u64)).await;
                 st.rescrape_subscribed().await;
+            }
+        });
+    }
+
+    // Queue TTL sweep (#89): expire writes that waited too long for approval. A stale reply is
+    // worse than none. Cheap indexed UPDATE, so a tight 60s cadence is fine.
+    {
+        let st = state.clone();
+        tokio::spawn(async move {
+            let mut tick = tokio::time::interval(Duration::from_secs(60));
+            tick.tick().await; // skip the immediate first tick
+            loop {
+                tick.tick().await;
+                let ttl = db::get_write_config(&st.db)
+                    .await
+                    .map(|c| c.queue_ttl_secs)
+                    .unwrap_or(86_400)
+                    .max(60);
+                match db::expire_queued(&st.db, ttl).await {
+                    Ok(n) if n > 0 => tracing::info!(expired = n, "queued writes expired (TTL)"),
+                    Err(e) => tracing::warn!(error = %e, "queue TTL sweep failed"),
+                    _ => {}
+                }
             }
         });
     }
@@ -1411,6 +1576,28 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
                 vec![]
             }
         },
+
+        // Approval queue (#89): the popup asks for pending writes.
+        Inbound::QueryQueued => vec![state.queued_list_frame().await],
+
+        // Approval queue (#89): a human approved/rejected one queued write from the popup.
+        // MUST be spawned, not awaited inline: an approve relays a `command` and awaits its
+        // `command_result` on THIS socket — and this read loop is what delivers it, so awaiting
+        // here deadlocks until the relay times out. The task pushes the refreshed queue when the
+        // resolution finishes, so the popup still re-renders from daemon truth.
+        Inbound::ResolveQueued(r) => {
+            let st = state.clone();
+            tokio::spawn(async move {
+                if let Err(e) = st.resolve_queued(r.id, r.approve, &r.reason).await {
+                    tracing::warn!(id = r.id, error = %e, "resolve_queued failed");
+                }
+                let frame = st.queued_list_frame().await;
+                if let Some(tx) = st.ext_tx.lock().await.clone() {
+                    tx.send(frame).ok();
+                }
+            });
+            vec![]
+        }
 
         // Inline-button state (#65): reply with the thread's governance flags.
         Inbound::QueryThreadState(q) => {

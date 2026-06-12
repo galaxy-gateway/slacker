@@ -4,8 +4,9 @@ Transport: WebSocket text frames, one JSON object per frame, shape `{ "type": ..
 Endpoint: `ws://127.0.0.1:8765` (default). Source of truth: `extension/src/shared/protocol.js` and
 `server/src/protocol.rs` — keep this doc in sync with both.
 
-**Protocol version:** current `2` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). v2 added
-the `command` / `command_result` relay frames. The
+**Protocol version:** current `7` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). v2 added
+the `command` / `command_result` relay frames; v7 (#89) the `query_queued` / `resolve_queued` /
+`queued_list` approval-queue frames. The
 extension sends `protocol_version` in `hello`; the daemon returns its version in `ack` and logs a
 warning on mismatch, and the extension popup shows a warning. Bump it when a frame shape changes
 incompatibly.
@@ -62,12 +63,15 @@ Rule `kind`: `keyword` | `regex` | `mention` | `channel` | `reaction`.
 ### `set_write_config` (#22)
 Update the write-as-user policy from the popup. Daemon persists it and replies `ack`.
 ```json
-{ "type": "set_write_config", "data": { "enabled": false, "dry_run": true, "allowlist": [], "block_broadcast": true, "rate_per_min": 10, "skip_confirm": false } }
+{ "type": "set_write_config", "data": { "enabled": false, "dry_run": true, "allowlist": [], "block_broadcast": true, "rate_per_min": 10, "mode": "confirm", "queue_ttl_secs": 86400, "skip_confirm": false } }
 ```
-`skip_confirm` (default `false`): when `true`, the daemon stamps each relayed write with
-`skip_confirm` and the content script bypasses the in-page confirm dialog. Confirm-required writes
-get a longer relay budget (the human has to click), so a slow confirm is no longer mis-logged as
-`failed`.
+`mode` (#89): `confirm` (in-page dialog per write) | `queue` (gated writes park as `queued` for
+human approval in the popup) | `auto` (gate-only, no human step). Empty/missing derives from the
+legacy `skip_confirm` flag (true → auto, else confirm), which is kept for older popups.
+`queue_ttl_secs` (default 86400): how long a queued write waits before expiring.
+In `auto` mode the daemon stamps each relayed write with `skip_confirm` and the content script
+bypasses the in-page confirm dialog. Confirm-required writes get a longer relay budget (the human
+has to click), so a slow confirm is no longer mis-logged as `failed`.
 
 ### `data_action` (v3, #57)
 A local data-governance action from the popup UI. `action` selects the daemon handler; `args`
@@ -107,6 +111,19 @@ the bottom bar displays it.
 { "type": "stats", "data": { "messages": 1234, "channels": 4, "threads": 30, "watched": 3, "files": 12, "files_downloaded": 5, "alerts": 2, "db_bytes": 3400000, "last_ingest_ts": 1717600001 } }
 ```
 
+### `query_queued` / `resolve_queued` (v7, #89)
+The approval queue. `query_queued` asks for writes awaiting approval (the SW also sends it each
+keepalive tick); the daemon replies `queued_list`. `resolve_queued` approves or rejects one queued
+write from the popup — approve re-runs the safety gate with the CURRENT policy, then relays;
+reject is terminal. The daemon replies with the refreshed `queued_list` either way.
+These frames are the ONLY path that can approve a queued write: approval authority is human-only
+by construction — the control socket (MCP) deliberately has no equivalent, only `cancel_queued`
+for an agent's own proposals.
+```json
+{ "type": "query_queued" }
+{ "type": "resolve_queued", "data": { "id": 12, "approve": true, "reason": "" } }
+```
+
 ### `ping`
 Keepalive. Daemon replies `pong`.
 
@@ -132,6 +149,15 @@ A rule fired; the SW raises a `chrome.notifications` entry.
 
 ### `pong`
 Reply to `ping`.
+
+### `queued_list` (v7, #89)
+Reply to `query_queued` and pushed after every `resolve_queued` (so the popup always re-renders
+from daemon truth). Items oldest first — the order a human should review them. `ttl_secs` is the
+current expiry policy. No args payload: the popup shows intent (who/where/what); the executable
+args stay server-side.
+```json
+{ "type": "queued_list", "data": { "items": [ { "id": 12, "action": "send_message", "channel": "general", "text": "deploy is done", "agent": "triage-cron", "created_at": 1717600001 } ], "ttl_secs": 86400 } }
+```
 
 ### `command` (v2, #9)
 Ask the extension to perform an action and reply with a `command_result`. Issued when `slacker-mcp`

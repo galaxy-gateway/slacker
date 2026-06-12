@@ -209,8 +209,35 @@ pub struct WriteConfig {
     pub rate_per_min: i64,
     /// Skip the in-page confirm dialog before each write. Off by default: the confirm is the
     /// last human checkpoint. When on, gated writes execute immediately (fast, no relay timeout).
+    /// Legacy (#89): superseded by `mode`; kept so stored configs and older popups keep working.
     #[serde(default)]
     pub skip_confirm: bool,
+    /// Write-policy mode (#89): `confirm` = in-page dialog per write; `queue` = gated writes park
+    /// as status `queued` for human approval in the popup; `auto` = gate-only, no human step.
+    /// Empty = derive from legacy `skip_confirm` (true → auto, else confirm).
+    #[serde(default)]
+    pub mode: String,
+    /// How long a queued write may wait for approval before expiring (#89). A stale reply is
+    /// worse than none — expiry forces the agent to re-propose with fresh context.
+    #[serde(default = "default_queue_ttl")]
+    pub queue_ttl_secs: i64,
+}
+
+impl WriteConfig {
+    /// The effective mode (#89), resolving the legacy `skip_confirm` flag for configs stored
+    /// before `mode` existed: skip_confirm=true → `auto`, else `confirm`.
+    pub fn effective_mode(&self) -> &str {
+        match self.mode.as_str() {
+            "confirm" | "queue" | "auto" => &self.mode,
+            _ => {
+                if self.skip_confirm {
+                    "auto"
+                } else {
+                    "confirm"
+                }
+            }
+        }
+    }
 }
 
 impl Default for WriteConfig {
@@ -222,6 +249,8 @@ impl Default for WriteConfig {
             block_broadcast: true,
             rate_per_min: default_rate(),
             skip_confirm: false,
+            mode: String::new(),
+            queue_ttl_secs: default_queue_ttl(),
         }
     }
 }
@@ -231,6 +260,9 @@ fn default_true() -> bool {
 }
 fn default_rate() -> i64 {
     10
+}
+fn default_queue_ttl() -> i64 {
+    86_400 // 24h
 }
 
 /// One row of the outbound write audit log (#22).
@@ -246,6 +278,10 @@ pub struct OutboundAction {
     /// the caller. Both empty on pre-attribution rows.
     pub agent: String,
     pub session_id: String,
+    /// Full write args as JSON (#89), kept only for `queued` rows so approval can execute the
+    /// exact proposed action later. Empty for non-queued rows.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub args_json: String,
     pub created_at: i64,
 }
 

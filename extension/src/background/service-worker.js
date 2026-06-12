@@ -81,6 +81,10 @@ function connect() {
       // Store metrics for the bottom bar / popup (#69).
       chrome.storage.local.set({ slackerMetrics: msg.data });
     }
+    if (msg.type === P.QUEUED_LIST) {
+      // Approval queue (#89): persist for the popup; it re-renders via storage.onChanged.
+      chrome.storage.local.set({ slackerQueuedWrites: msg.data });
+    }
     if (msg.type === P.ALERT) {
       const a = msg.data || {};
       chrome.notifications.create({
@@ -324,6 +328,17 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     chrome.storage.local.set({ slackerWriteConfig: payload.config });
     enqueue({ type: P.SET_WRITE_CONFIG, data: payload.config });
   }
+  // Approval queue (#89): popup asks for / resolves queued writes. Resolution is HUMAN-only —
+  // these frames originate from popup clicks, never from any agent-reachable path.
+  if (payload && payload.cmd === "queryQueued") {
+    enqueue({ type: P.QUERY_QUEUED });
+  }
+  if (payload && payload.cmd === "resolveQueued") {
+    enqueue({
+      type: P.RESOLVE_QUEUED,
+      data: { id: payload.id, approve: !!payload.approve, reason: payload.reason || "" },
+    });
+  }
   if (payload && payload.cmd === "rotatorChanged") {
     rotateTick(); // reconcile immediately on popup config change (don't wait for keepalive)
   }
@@ -463,6 +478,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     try {
       ws.send(JSON.stringify({ type: P.PING }));
       ws.send(JSON.stringify({ type: P.QUERY_STATS })); // refresh metrics for the bar (#69)
+      ws.send(JSON.stringify({ type: P.QUERY_QUEUED })); // refresh approval queue + badge (#89)
     } catch {}
   rotateTick(); // fire-and-forget; no-op unless the rotator is enabled
 });
