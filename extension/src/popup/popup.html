@@ -115,6 +115,54 @@
             <input type="number" id="w-rate" min="0" value="10" />
           </label>
 
+          <div class="zone-label">Per-tool policy (#90)</div>
+          <div class="muted" style="margin-bottom:6px">Overrides global mode/allowlist per tool. Inherit = use global.</div>
+          <table class="tool-policy">
+            <thead><tr><th>Tool</th><th>Mode</th><th>Allowlist (channels, comma)</th></tr></thead>
+            <tbody>
+              <tr>
+                <td class="tp-name">add_reaction</td>
+                <td><select id="tp-add_reaction-mode" class="tp-mode">
+                  <option value="">inherit</option>
+                  <option value="confirm">confirm</option>
+                  <option value="queue">queue</option>
+                  <option value="auto">auto</option>
+                </select></td>
+                <td><input type="text" id="tp-add_reaction-allow" class="tp-allow" placeholder="inherit global" /></td>
+              </tr>
+              <tr>
+                <td class="tp-name">mark_read</td>
+                <td><select id="tp-mark_read-mode" class="tp-mode">
+                  <option value="">inherit</option>
+                  <option value="confirm">confirm</option>
+                  <option value="queue">queue</option>
+                  <option value="auto">auto</option>
+                </select></td>
+                <td><input type="text" id="tp-mark_read-allow" class="tp-allow" placeholder="inherit global" /></td>
+              </tr>
+              <tr>
+                <td class="tp-name">reply_in_thread</td>
+                <td><select id="tp-reply_in_thread-mode" class="tp-mode">
+                  <option value="">inherit</option>
+                  <option value="confirm">confirm</option>
+                  <option value="queue">queue</option>
+                  <option value="auto">auto</option>
+                </select></td>
+                <td><input type="text" id="tp-reply_in_thread-allow" class="tp-allow" placeholder="inherit global" /></td>
+              </tr>
+              <tr>
+                <td class="tp-name">send_message</td>
+                <td><select id="tp-send_message-mode" class="tp-mode">
+                  <option value="">inherit</option>
+                  <option value="confirm">confirm</option>
+                  <option value="queue">queue</option>
+                  <option value="auto">auto</option>
+                </select></td>
+                <td><input type="text" id="tp-send_message-allow" class="tp-allow" placeholder="inherit global" /></td>
+              </tr>
+            </tbody>
+          </table>
+
           <div class="zone-label">Approval queue</div>
           <div class="muted" id="q-empty">No writes waiting for approval.</div>
           <ul id="q-list"></ul>

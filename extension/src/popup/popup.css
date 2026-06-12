@@ -118,6 +118,14 @@ li button.dm-open { color: #36c5f0; border-color: #2a4a5a; flex: none; }
 .issue-actions button { font-size: 10px; padding: 2px 8px; background: #2a2a2a; color: #d6d6d6; border: 1px solid #3a3a3a; }
 .issue-actions button:hover { background: #383838; }
 
+/* Per-tool policy table (#90). */
+.tool-policy { width: 100%; border-collapse: collapse; font-size: 11px; margin: 0; }
+.tool-policy th { color: #9b9b9b; text-align: left; font-weight: 400; padding: 2px 4px 4px; }
+.tool-policy td { padding: 2px 4px; border-top: 1px solid #2c2c2c; vertical-align: middle; }
+.tool-policy .tp-name { color: #e6e6e6; white-space: nowrap; width: 110px; }
+.tool-policy .tp-mode { width: 80px; padding: 2px 4px; }
+.tool-policy .tp-allow { width: 100%; }
+
 /* Approval queue (#89). */
 .q-item { padding: 8px; border: 1px solid #333; border-radius: 4px; background: #232323; margin-top: 6px; font-size: 12px; }
 .q-item .q-text { margin: 4px 0 6px; white-space: pre-wrap; word-break: break-word; }

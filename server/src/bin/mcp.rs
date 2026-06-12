@@ -328,7 +328,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "get_write_config",
-            "description": "Current write-as-user policy: {enabled, dry_run, allowlist, block_broadcast, rate_per_min}. Writes are off by default.",
+            "description": "Current write-as-user policy: {enabled, dry_run, allowlist, block_broadcast, rate_per_min, mode, tools}. Writes are off by default. tools contains per-tool overrides (#90): each key is a tool name (send_message, add_reaction, etc.) with optional mode and allowlist that override the global policy for that tool.",
             "inputSchema": { "type": "object", "properties": {} },
             "annotations": read_only()
         },
@@ -360,7 +360,7 @@ fn tool_defs() -> Value {
         },
         {
             "name": "preview_write",
-            "description": "Run a proposed write through the safety gate and return the policy Decision {allow, dry_run, status, reason}. Records an audit row; sends nothing. Use this to check whether a write would be permitted before any send tool exists.",
+            "description": "Run a proposed write through the safety gate and return the policy Decision {allow, dry_run, status, reason, mode, decided_by}. Records an audit row; sends nothing. mode is the resolved effective mode for this tool (confirm|queue|auto); decided_by is tool or global indicating which level (#90) set the mode. Use this to check whether a write would be permitted and under which policy tier.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

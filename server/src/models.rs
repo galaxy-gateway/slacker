@@ -192,6 +192,17 @@ pub struct ReactedMessage {
     pub total_reactions: i64,
 }
 
+/// Per-tool override (#90). Absent fields inherit the global policy.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+pub struct ToolPolicy {
+    /// confirm | queue | auto; empty/unknown = inherit global mode.
+    #[serde(default)]
+    pub mode: String,
+    /// None = inherit global allowlist; Some(vec![]) = any channel for this tool.
+    #[serde(default)]
+    pub allowlist: Option<Vec<String>>,
+}
+
 /// Write-as-user policy (#22). Defaults are deliberately safe: writes off, dry-run on,
 /// broadcasts blocked. Persisted as JSON in `settings['write_config']`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -221,6 +232,9 @@ pub struct WriteConfig {
     /// worse than none — expiry forces the agent to re-propose with fresh context.
     #[serde(default = "default_queue_ttl")]
     pub queue_ttl_secs: i64,
+    /// Per-tool overrides (#90). Absent = empty map; missing keys inherit global policy.
+    #[serde(default)]
+    pub tools: std::collections::HashMap<String, ToolPolicy>,
 }
 
 impl WriteConfig {
@@ -238,6 +252,29 @@ impl WriteConfig {
             }
         }
     }
+
+    /// Resolved mode for a specific tool (#90). Returns (mode_str, source) where source is
+    /// "tool" when the tool has an explicit valid mode override, "global" otherwise.
+    pub fn mode_for(&self, tool: &str) -> (&str, &'static str) {
+        if let Some(tp) = self.tools.get(tool) {
+            match tp.mode.as_str() {
+                "confirm" | "queue" | "auto" => return (&tp.mode, "tool"),
+                _ => {}
+            }
+        }
+        (self.effective_mode(), "global")
+    }
+
+    /// Resolved allowlist for a specific tool (#90). Returns (allowlist, source) where source
+    /// is "tool" when the tool has an explicit allowlist (Some), "global" otherwise.
+    pub fn allowlist_for(&self, tool: &str) -> (&[String], &'static str) {
+        if let Some(tp) = self.tools.get(tool) {
+            if let Some(ref al) = tp.allowlist {
+                return (al.as_slice(), "tool");
+            }
+        }
+        (self.allowlist.as_slice(), "global")
+    }
 }
 
 impl Default for WriteConfig {
@@ -251,6 +288,7 @@ impl Default for WriteConfig {
             skip_confirm: false,
             mode: String::new(),
             queue_ttl_secs: default_queue_ttl(),
+            tools: std::collections::HashMap::new(),
         }
     }
 }

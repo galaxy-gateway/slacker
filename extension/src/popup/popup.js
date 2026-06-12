@@ -390,6 +390,10 @@ const wPolicy = document.getElementById("w-policy");
 const wPolicyState = document.getElementById("w-policy-state");
 const wPolicyDetail = document.getElementById("w-policy-detail");
 
+// Per-tool policy inputs (#90).
+const TOOL_NAMES = ["add_reaction", "mark_read", "reply_in_thread", "send_message"];
+function toolEl(name, kind) { return document.getElementById("tp-" + name + "-" + kind); }
+
 // Effective-policy strip (#71): states what happens if an agent calls send_message right now.
 function renderWritePolicy() {
   const c = readWriteConfig();
@@ -413,7 +417,7 @@ function renderWritePolicy() {
     wPolicyDetail.textContent = "Agents cannot send. Enable writes to allow.";
     return;
   }
-  wPolicyDetail.textContent = [
+  const parts = [
     "allowed: " + (c.allowlist.length ? c.allowlist.join(", ") : "all channels"),
     "limit " + (c.rate_per_min || 0) + "/min",
     c.block_broadcast ? "@broadcast blocked" : "@broadcast ALLOWED",
@@ -421,10 +425,34 @@ function renderWritePolicy() {
       c.mode === "auto" ? "auto-send" :
       c.mode === "queue" ? "approval queue" :
       "confirm required",
-  ].join(" · ");
+  ];
+  // Append per-tool override summary when any override exists (#90).
+  if (c.tools && Object.keys(c.tools).length) {
+    const overrides = Object.entries(c.tools).map(([t, v]) => {
+      const ch = (v.allowlist && v.allowlist.length) ? "→" + v.allowlist.join(",") : "";
+      return t + " " + (v.mode || "inherit") + ch;
+    });
+    parts.push("overrides: " + overrides.join(", "));
+  }
+  wPolicyDetail.textContent = parts.join(" · ");
 }
 
 function readWriteConfig() {
+  // Per-tool overrides (#90): omit entry entirely when mode is inherit AND allowlist is blank.
+  // A blank allowlist input means inherit — never emit allowlist:[] (which the daemon reads as
+  // any-channel override). Non-blank = that tool's own channel list.
+  const tools = {};
+  for (const name of TOOL_NAMES) {
+    const modeVal = toolEl(name, "mode").value;   // "" = inherit
+    const allowRaw = toolEl(name, "allow").value.trim();
+    if (!modeVal && !allowRaw) continue;           // fully inherited — omit
+    const entry = {};
+    if (modeVal) entry.mode = modeVal;
+    if (allowRaw) {
+      entry.allowlist = allowRaw.split(",").map((s) => s.trim()).filter(Boolean);
+    }
+    tools[name] = entry;
+  }
   return {
     enabled: wEnabled.checked,
     dry_run: wDryrun.checked,
@@ -436,6 +464,7 @@ function readWriteConfig() {
       .map((s) => s.trim())
       .filter(Boolean),
     rate_per_min: parseInt(wRate.value, 10) || 0,
+    tools: Object.keys(tools).length ? tools : undefined,
   };
 }
 
@@ -449,7 +478,9 @@ function pushWriteConfig() {
   updateRailBadges();
 }
 
-[wEnabled, wDryrun, wBroadcast, wMode, wAllow, wRate].forEach((el) =>
+// Wire global + per-tool inputs to pushWriteConfig on change (#90).
+const toolInputs = TOOL_NAMES.flatMap((n) => [toolEl(n, "mode"), toolEl(n, "allow")]);
+[wEnabled, wDryrun, wBroadcast, wMode, wAllow, wRate, ...toolInputs].forEach((el) =>
   el.addEventListener("change", pushWriteConfig)
 );
 
@@ -465,6 +496,13 @@ chrome.storage.local.get(["slackerWriteConfig"], (r) => {
     : c.skip_confirm ? "auto" : "confirm";
   wAllow.value = (c.allowlist || []).join(", ");
   wRate.value = c.rate_per_min ?? 10;
+  // Populate per-tool overrides (#90).
+  const tools = c.tools || {};
+  for (const name of TOOL_NAMES) {
+    const t = tools[name] || {};
+    toolEl(name, "mode").value = t.mode || "";
+    toolEl(name, "allow").value = (t.allowlist && t.allowlist.length) ? t.allowlist.join(", ") : "";
+  }
   renderWritePolicy();
 });
 renderWritePolicy();

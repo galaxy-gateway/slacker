@@ -156,11 +156,16 @@ impl State {
         }
     }
 
-    /// Evaluate the write-as-user policy (#22) for a proposed action. Does NOT record or send.
-    async fn evaluate_write(&self, channel: &str, text: &str) -> Result<safety::Decision> {
+    /// Evaluate the write-as-user policy (#22/#90) for a proposed action. Does NOT record or send.
+    async fn evaluate_write(
+        &self,
+        action: &str,
+        channel: &str,
+        text: &str,
+    ) -> Result<safety::Decision> {
         let cfg = db::get_write_config(&self.db).await?;
         let recent = db::count_recent_writes(&self.db, RATE_WINDOW_SECS).await?;
-        Ok(safety::evaluate(channel, text, &cfg, recent))
+        Ok(safety::evaluate(action, channel, text, &cfg, recent))
     }
 
     /// Headless re-scrape pass (#32): ask the extension to open + scrape every subscribed thread,
@@ -918,7 +923,7 @@ impl State {
     /// Preview-only (#22): run the gate, record the outcome, return the Decision. Sends nothing.
     async fn write_preflight(&self, args: Value, ident: &control::Identity) -> Result<Value> {
         let (action, channel, text) = write_args(&args)?;
-        let decision = self.evaluate_write(&channel, &text).await?;
+        let decision = self.evaluate_write(&action, &channel, &text).await?;
         db::record_outbound(
             &self.db,
             &action,
@@ -934,6 +939,8 @@ impl State {
             "dry_run": decision.dry_run,
             "status": decision.status,
             "reason": decision.reason,
+            "mode": decision.mode,
+            "decided_by": decision.decided_by,
         }))
     }
 
@@ -941,7 +948,7 @@ impl State {
     /// so MCP cannot bypass it. Every outcome is recorded in the audit log.
     async fn execute_write(&self, mut args: Value, ident: &control::Identity) -> Result<Value> {
         let (action, channel, text) = write_args(&args)?;
-        let decision = self.evaluate_write(&channel, &text).await?;
+        let decision = self.evaluate_write(&action, &channel, &text).await?;
 
         if !decision.allow {
             db::record_outbound(
@@ -975,11 +982,8 @@ impl State {
             }));
         }
 
-        // Queue mode (#89): the gate passed, but instead of relaying, park the write as `queued`
-        // with its full args. A human approves/rejects from the popup; nothing touches Slack now.
-        let cfg = db::get_write_config(&self.db).await.unwrap_or_default();
-        let mode = cfg.effective_mode();
-        if mode == "queue" {
+        // Queue or live: use decision.mode resolved by the gate (#90 — no second config fetch).
+        if decision.mode == "queue" {
             let id = db::record_queued(
                 &self.db,
                 &action,
@@ -998,7 +1002,7 @@ impl State {
         // Allowed and live: relay to the extension's content script. Tell it whether to skip the
         // in-page confirm (server-authoritative: mode=auto), and give a human-paced budget when
         // it won't.
-        let skip_confirm = mode == "auto";
+        let skip_confirm = decision.mode == "auto";
         if let Value::Object(map) = &mut args {
             map.insert("skip_confirm".into(), Value::Bool(skip_confirm));
         }
@@ -1096,7 +1100,7 @@ impl State {
         // after queueing must block here — approval is not a bypass.
         let channel = row.channel.clone().unwrap_or_default();
         let text = row.text.clone().unwrap_or_default();
-        let decision = self.evaluate_write(&channel, &text).await?;
+        let decision = self.evaluate_write(&row.action, &channel, &text).await?;
         if !decision.allow || decision.dry_run {
             let why = format!("approval blocked by current policy: {}", decision.reason);
             db::resolve_queued_status(&self.db, id, "blocked", &why).await?;

@@ -104,6 +104,13 @@ in the popup's **Write policy** section; start with dry-run on. `preview_write` 
 sending. Reaching Slack's DOM is the fragile part (selectors in `content/actions.js` /
 `selectors.js`) — verify on the live app.
 
+**Recommended ramp (#90):** start with dry-run enabled to observe what agents would send → flip
+dry-run off with global mode `queue` so all writes need human approval → once comfortable, set
+`add_reaction` (and optionally `mark_read`) to `auto` in the Per-tool policy table (low-risk ops
+with no visible message content) → leave `reply_in_thread` on `queue` until the agent's threading
+behavior is well-understood → keep `send_message` on `queue` with a per-tool channel allowlist
+(e.g. `#bot-sandbox`) until you trust the agent's judgment in production channels.
+
 ## Verify end-to-end
 
 ```bash

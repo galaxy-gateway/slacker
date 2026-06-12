@@ -63,7 +63,7 @@ Rule `kind`: `keyword` | `regex` | `mention` | `channel` | `reaction`.
 ### `set_write_config` (#22)
 Update the write-as-user policy from the popup. Daemon persists it and replies `ack`.
 ```json
-{ "type": "set_write_config", "data": { "enabled": false, "dry_run": true, "allowlist": [], "block_broadcast": true, "rate_per_min": 10, "mode": "confirm", "queue_ttl_secs": 86400, "skip_confirm": false } }
+{ "type": "set_write_config", "data": { "enabled": false, "dry_run": true, "allowlist": [], "block_broadcast": true, "rate_per_min": 10, "mode": "confirm", "queue_ttl_secs": 86400, "skip_confirm": false, "tools": { "add_reaction": { "mode": "auto" }, "send_message": { "mode": "queue", "allowlist": ["#bot-sandbox"] } } } }
 ```
 `mode` (#89): `confirm` (in-page dialog per write) | `queue` (gated writes park as `queued` for
 human approval in the popup) | `auto` (gate-only, no human step). Empty/missing derives from the
@@ -72,6 +72,10 @@ legacy `skip_confirm` flag (true → auto, else confirm), which is kept for olde
 In `auto` mode the daemon stamps each relayed write with `skip_confirm` and the content script
 bypasses the in-page confirm dialog. Confirm-required writes get a longer relay budget (the human
 has to click), so a slow confirm is no longer mis-logged as `failed`.
+`tools` (#90, optional): per-tool overrides for the four gated tools (`add_reaction`, `mark_read`,
+`reply_in_thread`, `send_message`). Each entry may carry `mode` and/or `allowlist`; a missing entry
+inherits global. An absent `mode` key within an entry also inherits global mode. `allowlist: []`
+(present but empty array) means any channel for that tool; absent `allowlist` key inherits global.
 
 ### `data_action` (v3, #57)
 A local data-governance action from the popup UI. `action` selects the daemon handler; `args`
