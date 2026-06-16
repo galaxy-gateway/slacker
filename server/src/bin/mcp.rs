@@ -779,6 +779,19 @@ fn tool_defs() -> Value {
             "annotations": read_only()
         },
         {
+            "name": "get_pending_count",
+            "description": "Cheap wake-up check for scheduled autonomous runs (#92): one query returning {queue, alerts, mentions, since_cursor_ts} counted since the agent's cursor. queue = size of the get_triage_queue worklist (same filters); alerts/mentions break out the two strongest signals. Call this first in a scheduled run and exit immediately when all counts are zero, so an empty workspace costs a single tool call. Pass me (your Slack handle) to count mentions. Read-only, local.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "agent": { "type": "string", "default": "default", "description": "agent label whose cursor to start from" },
+                    "me": { "type": "string", "description": "the user's Slack handle/name — enables the mention count" },
+                    "since": { "type": "integer", "description": "epoch seconds lower bound on ingested_at; combined with the cursor (max wins)" }
+                }
+            },
+            "annotations": read_only()
+        },
+        {
             "name": "get_cursor",
             "description": "Read an agent's triage cursor (#87): the ingested_at watermark up to which it has drained the queue. 0 when never set. Read-only, local.",
             "inputSchema": {
@@ -1376,6 +1389,18 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
                 "since": since,
                 "max_ingested_at": max_ingested,
             }))
+        }
+        "get_pending_count" => {
+            let agent = s("agent").unwrap_or_else(default_agent);
+            let cursor = db::get_triage_cursor(db, &agent).await?;
+            let since = i("since").unwrap_or(0).max(cursor);
+            let counts = db::pending_count(db, s("me").as_deref(), since).await?;
+            let mut v = serde_json::to_value(&counts).unwrap_or_else(|_| json!({}));
+            if let Some(obj) = v.as_object_mut() {
+                obj.insert("agent".into(), json!(agent));
+                obj.insert("cursor".into(), json!(cursor));
+            }
+            Ok(v)
         }
         "get_cursor" => {
             let agent = s("agent").unwrap_or_else(default_agent);

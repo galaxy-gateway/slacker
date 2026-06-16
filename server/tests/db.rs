@@ -922,6 +922,55 @@ async fn triage_queue_ranks_dedupes_and_excludes() {
 }
 
 #[tokio::test]
+async fn pending_count_matches_queue_and_breaks_out_signals() {
+    let (_d, db) = fresh().await;
+    db::upsert_channel(&db, "C1", "general", "ws")
+        .await
+        .unwrap();
+    // Empty workspace: every count is zero (the cheap exit case).
+    let empty = db::pending_count(&db, Some("@cody"), 0).await.unwrap();
+    assert_eq!((empty.queue, empty.alerts, empty.mentions), (0, 0, 0));
+
+    // One alerted root, one mention root, one plain root.
+    db::upsert_message(&db, "C1", "1.0", "a", "alerted", None, None, "")
+        .await
+        .unwrap();
+    db::insert_alert(&db, Some(1), "C1", "1.0", "match")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "b", "hey @cody look", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "3.0", "c", "fyi", None, None, "")
+        .await
+        .unwrap();
+
+    let c = db::pending_count(&db, Some("@cody"), 0).await.unwrap();
+    // queue equals the actual ranked-queue size (same filters).
+    let q = db::triage_queue(&db, Some("@cody"), 0, None, 500)
+        .await
+        .unwrap();
+    assert_eq!(c.queue, q.len() as i64);
+    assert_eq!(c.queue, 3);
+    assert_eq!(c.alerts, 1);
+    assert_eq!(c.mentions, 1);
+    assert_eq!(c.since_cursor_ts, 0);
+
+    // Triaging the mention handled drops it from queue + mention count.
+    db::upsert_triage(&db, "C1", "2.0", "handled", None, "", "")
+        .await
+        .unwrap();
+    let c = db::pending_count(&db, Some("@cody"), 0).await.unwrap();
+    assert_eq!(c.queue, 2);
+    assert_eq!(c.mentions, 0);
+    assert_eq!(c.alerts, 1);
+
+    // Without me, the mention tier is off.
+    let c = db::pending_count(&db, None, 0).await.unwrap();
+    assert_eq!(c.mentions, 0);
+}
+
+#[tokio::test]
 async fn triage_cursor_roundtrip_and_late_ingest() {
     let (_d, db) = fresh().await;
     // Default 0; set/get roundtrip; agents are isolated.

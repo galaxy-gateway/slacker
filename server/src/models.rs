@@ -380,6 +380,17 @@ pub struct QueueItem {
     pub rank: i64,
 }
 
+/// Cheap pending-work tally for scheduled autonomous runs (#92). `queue` = size of the ranked
+/// triage queue since the cursor; `alerts`/`mentions` break out the two strongest signals; the
+/// caller exits immediately when all are zero. `since_cursor_ts` echoes the cursor the counts used.
+#[derive(Debug, Clone, Serialize)]
+pub struct PendingCount {
+    pub queue: i64,
+    pub alerts: i64,
+    pub mentions: i64,
+    pub since_cursor_ts: i64,
+}
+
 /// Triage status enum (#83). Parsed from MCP input so unknown statuses are rejected before any
 /// write. Stored as its canonical snake_case string. `irrelevant` and `handled` are the ones the
 /// read tools (#85) exclude by default; the rest stay in the active view.

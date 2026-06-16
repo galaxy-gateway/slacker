@@ -945,17 +945,11 @@ pub async fn list_decisions(
 /// messages triaged irrelevant/handled. `since` is an `ingested_at` lower bound (NOT message ts):
 /// a late-scraped old message still enters the queue. Mention/participant tiers are skipped when
 /// `me` is None — identity comes from the caller, the DB stores none.
-pub async fn triage_queue(
-    db: &Db,
-    me: Option<&str>,
-    since: i64,
-    channel_id: Option<&str>,
-    limit: i64,
-) -> Result<Vec<crate::models::QueueItem>> {
-    let me = me.map(|m| m.trim_start_matches('@').to_string());
-    Ok(sqlx::query_as::<_, crate::models::QueueItem>(
-        "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at,
-                MIN(rank) AS rank
+/// The `FROM ... GROUP BY` body shared by `triage_queue` and `pending_count` (#87/#92): the four
+/// UNIONed signal sources, the global #85 visibility excludes, and the per-message dedup grouping.
+/// Binds: ?1 = `me` (nullable), ?2 = `since` (ingested_at lower bound), ?3 = `channel_id` (nullable).
+/// Kept as one const so the cheap wake-up count can never drift from the ranked queue it counts.
+const TRIAGE_QUEUE_BODY: &str = "
          FROM (
             SELECT m.id, m.channel_id, m.ts, m.user, m.text, m.thread_ts, m.permalink,
                    m.ingested_at, 1 AS rank
@@ -993,16 +987,80 @@ pub async fn triage_queue(
            AND NOT EXISTS (SELECT 1 FROM message_triage mt
                             WHERE mt.channel_id = q.channel_id AND mt.ts = q.ts
                               AND mt.status IN ('irrelevant','handled'))
-         GROUP BY q.channel_id, q.ts
+         GROUP BY q.channel_id, q.ts";
+
+pub async fn triage_queue(
+    db: &Db,
+    me: Option<&str>,
+    since: i64,
+    channel_id: Option<&str>,
+    limit: i64,
+) -> Result<Vec<crate::models::QueueItem>> {
+    let me = me.map(|m| m.trim_start_matches('@').to_string());
+    let sql = format!(
+        "SELECT id, channel_id, ts, user, text, thread_ts, permalink, ingested_at,
+                MIN(rank) AS rank{TRIAGE_QUEUE_BODY}
          ORDER BY MIN(rank) ASC, q.ts DESC
-         LIMIT ?4",
-    )
-    .bind(me)
+         LIMIT ?4"
+    );
+    Ok(sqlx::query_as::<_, crate::models::QueueItem>(&sql)
+        .bind(me)
+        .bind(since)
+        .bind(channel_id)
+        .bind(limit)
+        .fetch_all(db)
+        .await?)
+}
+
+/// Cheap wake-up check for scheduled autonomous runs (#92): how much is pending since the agent's
+/// cursor, in one round-trip, so an empty workspace costs a single query and exits. `queue` is the
+/// exact size of the ranked `triage_queue` (same filters via `TRIAGE_QUEUE_BODY`); `alerts` counts
+/// the rank-1 unacknowledged alerts and `mentions` the rank-2 mentions of `me`, both as their own
+/// signal so the caller can decide without pulling the worklist.
+pub async fn pending_count(
+    db: &Db,
+    me: Option<&str>,
+    since: i64,
+) -> Result<crate::models::PendingCount> {
+    let me = me.map(|m| m.trim_start_matches('@').to_string());
+    let queue: i64 = sqlx::query_scalar(&format!(
+        "SELECT COUNT(*) FROM (SELECT 1{TRIAGE_QUEUE_BODY})"
+    ))
+    .bind(&me)
     .bind(since)
-    .bind(channel_id)
-    .bind(limit)
-    .fetch_all(db)
-    .await?)
+    .bind(Option::<String>::None)
+    .fetch_one(db)
+    .await?;
+    // Unacknowledged alerts whose message is still visible (not triaged away / muted), since cursor.
+    let alerts: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM alerts a
+          JOIN messages m ON m.channel_id = a.channel_id AND m.ts = a.ts
+         WHERE a.acknowledged = 0 AND m.ingested_at >= ?1
+           AND NOT EXISTS (SELECT 1 FROM message_triage mt
+                            WHERE mt.channel_id = m.channel_id AND mt.ts = m.ts
+                              AND mt.status IN ('irrelevant','handled'))",
+    )
+    .bind(since)
+    .fetch_one(db)
+    .await?;
+    // Mentions of me since cursor, excluding triaged-away messages. Zero when me is None.
+    let mentions: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM messages m
+         WHERE ?1 IS NOT NULL AND m.text LIKE '%' || ?1 || '%' AND m.ingested_at >= ?2
+           AND NOT EXISTS (SELECT 1 FROM message_triage mt
+                            WHERE mt.channel_id = m.channel_id AND mt.ts = m.ts
+                              AND mt.status IN ('irrelevant','handled'))",
+    )
+    .bind(&me)
+    .bind(since)
+    .fetch_one(db)
+    .await?;
+    Ok(crate::models::PendingCount {
+        queue,
+        alerts,
+        mentions,
+        since_cursor_ts: since,
+    })
 }
 
 /// Per-agent triage cursor (#87): the `ingested_at` watermark up to which an agent has drained
