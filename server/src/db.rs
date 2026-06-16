@@ -40,12 +40,23 @@ pub struct Page {
 /// 0/1) and `st` of triage_status (nullable text). With triage_status set it filters to exactly that
 /// status; otherwise `irrelevant`/`handled` are excluded unless include_triaged = 1.
 fn triage_clause(tbl: &str, inc: usize, st: usize) -> String {
+    triage_clause_on(&format!("{tbl}.channel_id"), &format!("{tbl}.ts"), inc, st)
+}
+
+/// Like `triage_clause` but correlates against an explicit (channel, ts) column pair. Used where the
+/// message key is not literally `<tbl>.ts` — e.g. the `threads` registry, whose root message is keyed
+/// by `root_ts` (#85: a thread whose root is triaged irrelevant/handled drops out of list_threads).
+///
+/// Semantics (#85): with `triage_status` set, return ONLY that status — and that overrides the
+/// default irrelevant/handled hide, so `triage_status=irrelevant` actually surfaces swept messages
+/// for review. Otherwise irrelevant/handled are hidden unless `include_triaged` = 1.
+fn triage_clause_on(chan: &str, ts: &str, inc: usize, st: usize) -> String {
     format!(
-        " AND (?{inc} = 1 OR NOT EXISTS (SELECT 1 FROM message_triage _mt \
-            WHERE _mt.channel_id = {tbl}.channel_id AND _mt.ts = {tbl}.ts \
+        " AND (?{st} IS NOT NULL OR ?{inc} = 1 OR NOT EXISTS (SELECT 1 FROM message_triage _mt \
+            WHERE _mt.channel_id = {chan} AND _mt.ts = {ts} \
             AND _mt.status IN ('irrelevant','handled'))) \
           AND (?{st} IS NULL OR EXISTS (SELECT 1 FROM message_triage _ms \
-            WHERE _ms.channel_id = {tbl}.channel_id AND _ms.ts = {tbl}.ts \
+            WHERE _ms.channel_id = {chan} AND _ms.ts = {ts} \
             AND _ms.status = ?{st}))"
     )
 }
@@ -1393,6 +1404,8 @@ pub async fn thread_states(
     channel_id: &str,
     limit: i64,
     include_excluded: bool,
+    include_triaged: bool,
+    triage_status: Option<&str>,
 ) -> Result<Vec<crate::models::ThreadState>> {
     // Soft-excluded threads (#54) are hidden by default; muted threads (#55, incl. forget
     // tombstones) are not being collected, so they are hidden from the thread list too.
@@ -1401,6 +1414,9 @@ pub async fn thread_states(
     } else {
         "AND t.excluded = 0 AND t.muted = 0"
     };
+    // Triage filter on the thread ROOT (#85): a root triaged irrelevant/handled drops the thread
+    // from the default list; triage_status returns only threads whose root has that status.
+    let triage = triage_clause_on("t.channel_id", "t.root_ts", 3, 4);
     let sql = format!(
         "SELECT t.root_ts, t.reply_count, t.last_ts, t.participants, t.root_text, t.subscribed,
                 EXISTS(SELECT 1 FROM reactions x
@@ -1411,12 +1427,14 @@ pub async fn thread_states(
                     AND m.ts > t.last_seen_ts) AS new_reply_count,
                 t.last_seen_ts, t.excluded
          FROM threads t
-         WHERE t.channel_id = ?1 {excluded_filter}
+         WHERE t.channel_id = ?1 {excluded_filter}{triage}
          ORDER BY t.last_ts DESC LIMIT ?2"
     );
     Ok(sqlx::query_as::<_, crate::models::ThreadState>(&sql)
         .bind(channel_id)
         .bind(limit)
+        .bind(include_triaged as i64)
+        .bind(triage_status)
         .fetch_all(db)
         .await?)
 }

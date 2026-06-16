@@ -237,13 +237,15 @@ fn tool_defs() -> Value {
         },
         {
             "name": "list_threads",
-            "description": "Threads in a channel (by id or name), most-recently-active first. Each: root_ts, reply_count, last_ts, participants, root_text, subscribed, resolved (heuristic: check-mark reaction on the root), new_reply_count (replies newer than last_seen_ts), last_seen_ts, excluded. Soft-excluded threads (#54) are hidden unless include_excluded is true.",
+            "description": "Threads in a channel (by id or name), most-recently-active first. Each: root_ts, reply_count, last_ts, participants, root_text, subscribed, resolved (heuristic: check-mark reaction on the root), new_reply_count (replies newer than last_seen_ts), last_seen_ts, excluded. Soft-excluded threads (#54) are hidden unless include_excluded is true. Threads whose root is triaged irrelevant/handled are hidden by default (#85).",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "channel": { "type": "string", "description": "channel id or name" },
                     "limit": { "type": "integer", "default": 50, "description": "1-1000" },
-                    "include_excluded": { "type": "boolean", "default": false, "description": "include soft-excluded threads" }
+                    "include_excluded": { "type": "boolean", "default": false, "description": "include soft-excluded threads" },
+                    "include_triaged": { "type": "boolean", "default": false, "description": "include threads whose root is triaged irrelevant/handled (hidden by default, #85)" },
+                    "triage_status": { "type": "string", "description": "return ONLY threads whose root has this triage status: irrelevant | handled | needs_action | delegated | watching (#85)" }
                 },
                 "required": ["channel"]
             },
@@ -981,7 +983,15 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
             let id = db::resolve_channel(db, &channel).await?.unwrap_or(channel);
             let limit = i("limit").unwrap_or(50).clamp(1, 1000);
             Ok(envelope(
-                db::thread_states(db, &id, limit, b("include_excluded")).await?,
+                db::thread_states(
+                    db,
+                    &id,
+                    limit,
+                    b("include_excluded"),
+                    b("include_triaged"),
+                    s("triage_status").as_deref(),
+                )
+                .await?,
                 None,
             ))
         }

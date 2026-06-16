@@ -95,7 +95,9 @@ async fn thread_state_tracks_new_replies_resolved_and_seen() {
     db::refresh_thread(&db, "C1", "1.0").await.unwrap();
 
     // Nothing seen yet: every reply is new, not resolved.
-    let st = db::thread_states(&db, "C1", 10, false).await.unwrap();
+    let st = db::thread_states(&db, "C1", 10, false, false, None)
+        .await
+        .unwrap();
     assert_eq!(st.len(), 1);
     assert_eq!(st[0].new_reply_count, 1);
     assert!(!st[0].resolved);
@@ -267,7 +269,10 @@ async fn soft_exclude_hides_thread_from_default_reads() {
         .unwrap();
     db::refresh_thread(&db, "C1", "1.0").await.unwrap();
     assert_eq!(
-        db::thread_states(&db, "C1", 10, false).await.unwrap().len(),
+        db::thread_states(&db, "C1", 10, false, false, None)
+            .await
+            .unwrap()
+            .len(),
         1
     );
 
@@ -276,10 +281,15 @@ async fn soft_exclude_hides_thread_from_default_reads() {
         .await
         .unwrap();
     assert_eq!(
-        db::thread_states(&db, "C1", 10, false).await.unwrap().len(),
+        db::thread_states(&db, "C1", 10, false, false, None)
+            .await
+            .unwrap()
+            .len(),
         0
     );
-    let shown = db::thread_states(&db, "C1", 10, true).await.unwrap();
+    let shown = db::thread_states(&db, "C1", 10, true, false, None)
+        .await
+        .unwrap();
     assert_eq!(shown.len(), 1);
     assert!(shown[0].excluded);
     // No data deleted — the thread (root + reply) is still queryable.
@@ -290,9 +300,68 @@ async fn soft_exclude_hides_thread_from_default_reads() {
         .await
         .unwrap();
     assert_eq!(
-        db::thread_states(&db, "C1", 10, false).await.unwrap().len(),
+        db::thread_states(&db, "C1", 10, false, false, None)
+            .await
+            .unwrap()
+            .len(),
         1
     );
+}
+
+#[tokio::test]
+async fn triage_root_hides_thread_from_default_list() {
+    let (_d, db) = fresh().await;
+    // Two threads, each with a root + one reply.
+    for (root, reply) in [("1.0", "2.0"), ("10.0", "11.0")] {
+        db::upsert_message(&db, "C1", root, "a", "root", None, None, "")
+            .await
+            .unwrap();
+        db::upsert_message(&db, "C1", reply, "b", "r", Some(root), None, "")
+            .await
+            .unwrap();
+        db::refresh_thread(&db, "C1", root).await.unwrap();
+    }
+    assert_eq!(
+        db::thread_states(&db, "C1", 10, false, false, None)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // Triage one root irrelevant: it drops from the default list (#85).
+    db::upsert_triage(&db, "C1", "1.0", "irrelevant", None, "", "")
+        .await
+        .unwrap();
+    let shown = db::thread_states(&db, "C1", 10, false, false, None)
+        .await
+        .unwrap();
+    assert_eq!(shown.len(), 1);
+    assert_eq!(shown[0].root_ts, "10.0");
+
+    // include_triaged shows it again; no data was deleted.
+    assert_eq!(
+        db::thread_states(&db, "C1", 10, false, true, None)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // triage_status returns ONLY threads whose root has that status (the worklist view).
+    db::upsert_triage(&db, "C1", "10.0", "needs_action", None, "", "")
+        .await
+        .unwrap();
+    let na = db::thread_states(&db, "C1", 10, false, false, Some("needs_action"))
+        .await
+        .unwrap();
+    assert_eq!(na.len(), 1);
+    assert_eq!(na[0].root_ts, "10.0");
+    let irr = db::thread_states(&db, "C1", 10, false, false, Some("irrelevant"))
+        .await
+        .unwrap();
+    assert_eq!(irr.len(), 1);
+    assert_eq!(irr[0].root_ts, "1.0");
 }
 
 #[tokio::test]
