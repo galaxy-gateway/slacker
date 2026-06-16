@@ -1389,6 +1389,31 @@ pub async fn stats(db: &Db) -> Result<(i64, i64, i64, i64, i64, i64, i64, i64)> 
     ))
 }
 
+/// Per-channel storage breakdown for the Data management tab (#115): message / thread / distinct-user
+/// / file counts plus an approximate stored-byte size, so the user can see what a purge would delete.
+/// Bytes are approximated from message `text` + `raw_json` lengths (SQLite has no per-row size and
+/// file blobs live on disk, not in the DB); it is a lower bound, labelled approximate in the UI.
+/// Ordered by message count desc so the heaviest channels surface first. Returns
+/// `(channel_id, name, messages, threads, users, files, bytes)` per channel.
+pub async fn channel_storage_stats(
+    db: &Db,
+) -> Result<Vec<(String, String, i64, i64, i64, i64, i64)>> {
+    let rows = sqlx::query_as::<_, (String, String, i64, i64, i64, i64, i64)>(
+        "SELECT c.id, c.name, \
+           (SELECT COUNT(*) FROM messages m WHERE m.channel_id = c.id) AS messages, \
+           (SELECT COUNT(*) FROM threads t WHERE t.channel_id = c.id) AS threads, \
+           (SELECT COUNT(DISTINCT m.user) FROM messages m WHERE m.channel_id = c.id AND m.user <> '') AS users, \
+           (SELECT COUNT(*) FROM files f WHERE f.channel_id = c.id) AS files, \
+           (SELECT COALESCE(SUM(LENGTH(m.text) + LENGTH(COALESCE(m.raw_json, ''))), 0) \
+              FROM messages m WHERE m.channel_id = c.id) AS bytes \
+         FROM channels c \
+         ORDER BY messages DESC, c.id",
+    )
+    .fetch_all(db)
+    .await?;
+    Ok(rows)
+}
+
 /// A thread's governance flags (muted, excluded, subscribed) (#65), or all-false if unregistered.
 pub async fn thread_flags(db: &Db, channel_id: &str, root_ts: &str) -> Result<(bool, bool, bool)> {
     let row: Option<(bool, bool, bool)> = sqlx::query_as(

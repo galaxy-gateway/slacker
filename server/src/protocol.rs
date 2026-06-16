@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 /// v6 (#69): adds `query_stats` / `stats`.
 /// v7 (#89): adds `query_queued` / `resolve_queued` / `queued_list` for the approval queue.
 /// v8 (#93): `hello` gains a required `token` field; the daemon closes unauthenticated connections.
-pub const PROTOCOL_VERSION: u32 = 8;
+/// v9 (#115): adds `query_data_stats` / `data_stats` for the per-channel storage breakdown.
+pub const PROTOCOL_VERSION: u32 = 9;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -39,6 +40,8 @@ pub enum Inbound {
     QueryThreadState(QueryThreadState),
     /// Ask for store metrics (#69). Daemon replies `stats`.
     QueryStats,
+    /// Ask for the per-channel storage breakdown (#115). Daemon replies `data_stats`.
+    QueryDataStats,
     /// Ask for the approval queue (#89). Daemon replies `queued_list`.
     QueryQueued,
     /// Resolve one queued write from the popup (#89): approve (re-gate + relay) or reject.
@@ -217,8 +220,29 @@ pub enum Outbound {
     ThreadState(ThreadStateResult),
     /// Reply to `query_stats`: store metrics (#69).
     Stats(StatsResult),
+    /// Reply to `query_data_stats`: per-channel storage breakdown (#115).
+    DataStats(DataStatsResult),
     /// Reply to `query_queued` / pushed after `resolve_queued` (#89): writes awaiting approval.
     QueuedList(QueuedList),
+}
+
+/// Reply to `query_data_stats` (#115): one entry per channel, heaviest first.
+#[derive(Debug, Clone, Serialize)]
+pub struct DataStatsResult {
+    pub channels: Vec<ChannelStorage>,
+}
+
+/// Per-channel storage breakdown (#115). `bytes` is an approximate lower bound (message text +
+/// raw_json lengths); file blobs on disk are not counted.
+#[derive(Debug, Clone, Serialize)]
+pub struct ChannelStorage {
+    pub channel_id: String,
+    pub name: String,
+    pub messages: i64,
+    pub threads: i64,
+    pub users: i64,
+    pub files: i64,
+    pub bytes: i64,
 }
 
 /// The approval queue (#89), oldest first. `ttl_secs` lets the popup show time-to-expiry.

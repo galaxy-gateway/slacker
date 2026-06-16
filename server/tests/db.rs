@@ -48,6 +48,49 @@ async fn thread_returns_root_and_replies_in_order() {
 }
 
 #[tokio::test]
+async fn channel_storage_stats_counts_per_channel() {
+    let (_d, db) = fresh().await;
+    db::upsert_channel(&db, "C1", "general", "acme").await.unwrap();
+    db::upsert_channel(&db, "C2", "random", "acme").await.unwrap();
+    // C1: root + 2 replies from users a/b/a -> 2 distinct users, one thread, plus a file.
+    db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "2.0", "b", "reply", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::upsert_message(&db, "C1", "3.0", "a", "reply2", Some("1.0"), None, "")
+        .await
+        .unwrap();
+    db::refresh_thread(&db, "C1", "1.0").await.unwrap();
+    db::upsert_file(&db, "C1", "1.0", "f.txt", "http://x/f", "text/plain", "", true)
+        .await
+        .unwrap();
+    // C2: a single message from one user, no threads, no files.
+    db::upsert_message(&db, "C2", "9.0", "c", "hi", None, None, "")
+        .await
+        .unwrap();
+
+    let stats = db::channel_storage_stats(&db).await.unwrap();
+    assert_eq!(stats.len(), 2);
+    // Ordered by message count desc, so C1 (3 msgs) is first.
+    let (id, name, messages, threads, users, files, bytes) = &stats[0];
+    assert_eq!(id, "C1");
+    assert_eq!(name, "general");
+    assert_eq!(*messages, 3);
+    assert_eq!(*threads, 1);
+    assert_eq!(*users, 2); // a, b (distinct)
+    assert_eq!(*files, 1);
+    assert!(*bytes > 0);
+    let c2 = &stats[1];
+    assert_eq!(c2.0, "C2");
+    assert_eq!(c2.2, 1); // messages
+    assert_eq!(c2.3, 0); // threads
+    assert_eq!(c2.4, 1); // users
+    assert_eq!(c2.5, 0); // files
+}
+
+#[tokio::test]
 async fn thread_registry_rolls_up_and_subscribes() {
     let (_d, db) = fresh().await;
     db::upsert_message(&db, "C1", "1.0", "a", "root", None, None, "")

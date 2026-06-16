@@ -4,7 +4,7 @@ Transport: WebSocket text frames, one JSON object per frame, shape `{ "type": ..
 Endpoint: `ws://127.0.0.1:8765` (default). Source of truth: `extension/src/shared/protocol.js` and
 `server/src/protocol.rs` — keep this doc in sync with both.
 
-**Protocol version:** current `8` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). v2 added
+**Protocol version:** current `9` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). v2 added
 the `command` / `command_result` relay frames; v7 (#89) the `query_queued` / `resolve_queued` /
 `queued_list` approval-queue frames; v8 (#93) made `hello` carry a required `token`. The
 extension sends `protocol_version` in `hello`; the daemon returns its version in `ack` and logs a
@@ -125,6 +125,17 @@ the bottom bar displays it.
 ```json
 { "type": "query_stats" }
 { "type": "stats", "data": { "messages": 1234, "channels": 4, "threads": 30, "watched": 3, "files": 12, "files_downloaded": 5, "alerts": 2, "db_bytes": 3400000, "last_ingest_ts": 1717600001 } }
+```
+
+### `query_data_stats` / `data_stats` (v9, #115)
+Extension → daemon: per-channel storage breakdown for the Data management tab. Daemon replies
+`data_stats` with one entry per channel, heaviest (most messages) first. `bytes` is an approximate
+lower bound (message `text` + `raw_json` lengths); on-disk file blobs are not counted. The SW
+requests it on the keepalive tick and when the popup opens the Data tab; the popup renders per-row
+counts plus a workspace total.
+```json
+{ "type": "query_data_stats" }
+{ "type": "data_stats", "data": { "channels": [ { "channel_id": "C012ABC", "name": "general", "messages": 980, "threads": 22, "users": 14, "files": 7, "bytes": 412345 } ] } }
 ```
 
 ### `query_queued` / `resolve_queued` (v7, #89)

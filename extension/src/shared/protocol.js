@@ -15,7 +15,8 @@ const SLACKER_PROTOCOL = {
   // auto-subscribes threads ingested from the aggregated Threads view
   // v7 (#89): adds query_queued / resolve_queued / queued_list for the approval queue
   // v8 (#93): hello carries a required token; the daemon closes unauthenticated connections (4001)
-  VERSION: 8,
+  // v9 (#115): adds query_data_stats / data_stats for the per-channel storage breakdown
+  VERSION: 9,
 
   // extension -> daemon
   HELLO: "hello",
@@ -29,6 +30,7 @@ const SLACKER_PROTOCOL = {
   QUERY_STORED: "query_stored",
   QUERY_THREAD_STATE: "query_thread_state",
   QUERY_STATS: "query_stats",
+  QUERY_DATA_STATS: "query_data_stats",
   QUERY_QUEUED: "query_queued",
   RESOLVE_QUEUED: "resolve_queued",
   PING: "ping",
@@ -41,6 +43,7 @@ const SLACKER_PROTOCOL = {
   STORED_RESULT: "stored_result",
   THREAD_STATE: "thread_state",
   STATS: "stats",
+  DATA_STATS: "data_stats",
   QUEUED_LIST: "queued_list",
 
   // default daemon endpoint

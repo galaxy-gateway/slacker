@@ -154,6 +154,12 @@ fn tool_defs() -> Value {
             "annotations": read_only()
         },
         {
+            "name": "get_storage_stats",
+            "description": "Per-channel storage breakdown: message, thread, distinct-user, and file counts plus an approximate stored-byte size (lower bound; on-disk file blobs are not counted), heaviest channels first, with workspace totals. Use to see what a forget_channel / purge would delete before running it.",
+            "inputSchema": { "type": "object", "properties": {} },
+            "annotations": read_only()
+        },
+        {
             "name": "get_channel_history",
             "description": "Recent messages in a channel (by id or name), newest first. Paginate with `cursor` (pass the previous response's next_cursor).",
             "inputSchema": {
@@ -962,6 +968,43 @@ async fn dispatch(db: &Db, name: &str, args: &Value) -> Result<Value> {
 
     match name {
         "list_channels" => Ok(envelope(db::list_channels(db).await?, None)),
+
+        "get_storage_stats" => {
+            let rows = db::channel_storage_stats(db).await?;
+            let mut t_messages = 0i64;
+            let mut t_threads = 0i64;
+            let mut t_files = 0i64;
+            let mut t_bytes = 0i64;
+            let channels: Vec<_> = rows
+                .into_iter()
+                .map(|(channel_id, name, messages, threads, users, files, bytes)| {
+                    t_messages += messages;
+                    t_threads += threads;
+                    t_files += files;
+                    t_bytes += bytes;
+                    json!({
+                        "channel_id": channel_id,
+                        "name": name,
+                        "messages": messages,
+                        "threads": threads,
+                        "users": users,
+                        "files": files,
+                        "approx_bytes": bytes,
+                    })
+                })
+                .collect();
+            let channel_count = channels.len();
+            Ok(json!({
+                "channels": channels,
+                "totals": {
+                    "channels": channel_count,
+                    "messages": t_messages,
+                    "threads": t_threads,
+                    "files": t_files,
+                    "approx_bytes": t_bytes,
+                },
+            }))
+        }
 
         "get_channel_history" => {
             let channel = s("channel").ok_or_else(|| anyhow::anyhow!("channel required"))?;

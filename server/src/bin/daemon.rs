@@ -24,8 +24,8 @@ use slacker::control;
 use slacker::db::{self, Db};
 use slacker::models::AlertRule;
 use slacker::protocol::{
-    AckData, AlertPush, Command, CommandResult, Inbound, Outbound, StatsResult, StoredResult,
-    ThreadStateResult, PROTOCOL_VERSION,
+    AckData, AlertPush, ChannelStorage, Command, CommandResult, DataStatsResult, Inbound, Outbound,
+    StatsResult, StoredResult, ThreadStateResult, PROTOCOL_VERSION,
 };
 use slacker::safety;
 
@@ -1642,6 +1642,33 @@ async fn process(state: &Arc<State>, inbound: Inbound) -> Vec<Outbound> {
             }
             Err(e) => {
                 tracing::debug!(error = %e, "query_stats failed");
+                vec![]
+            }
+        },
+
+        // Per-channel storage breakdown for the Data management tab (#115).
+        Inbound::QueryDataStats => match db::channel_storage_stats(&state.db).await {
+            Ok(rows) => {
+                let channels = rows
+                    .into_iter()
+                    .map(
+                        |(channel_id, name, messages, threads, users, files, bytes)| {
+                            ChannelStorage {
+                                channel_id,
+                                name,
+                                messages,
+                                threads,
+                                users,
+                                files,
+                                bytes,
+                            }
+                        },
+                    )
+                    .collect();
+                vec![Outbound::DataStats(DataStatsResult { channels })]
+            }
+            Err(e) => {
+                tracing::debug!(error = %e, "query_data_stats failed");
                 vec![]
             }
         },

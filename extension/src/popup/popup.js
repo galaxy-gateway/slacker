@@ -694,6 +694,7 @@ const dmChannels = document.getElementById("dm-channels");
 const dmDms = document.getElementById("dm-dms");
 const dmThreads = document.getElementById("dm-threads");
 const dmEmpty = document.getElementById("dm-empty");
+const dmTotal = document.getElementById("dm-total");
 
 function dataAction(action, args) {
   chrome.runtime.sendMessage({ cmd: "dataAction", action, args }, () => void chrome.runtime.lastError);
@@ -765,10 +766,24 @@ function dmRow({ link, title, sub, buttons }) {
   return li;
 }
 
-function channelRow(c) {
+// Build the per-channel stats sub line (#115) from the daemon's storage breakdown, or null when
+// stats have not arrived yet (the daemon may not be connected, or it is the first keepalive tick).
+function statsSub(st) {
+  if (!st) return null;
+  return (
+    fmtN(st.messages) + " msgs · " +
+    fmtN(st.threads) + " threads · " +
+    fmtN(st.users) + " users · " +
+    fmtN(st.files) + " files · ~" +
+    fmtBytes(st.bytes)
+  );
+}
+
+function channelRow(c, stats) {
   return dmRow({
     link: c.id,
     title: c.name || c.id,
+    sub: statsSub(stats && stats[c.id]),
     buttons: [
       mkBtn("mute", () => dataAction("set_mute", { scope: "channel", channel_id: c.id, muted: true })),
       mkBtn("unmute", () => dataAction("set_mute", { scope: "channel", channel_id: c.id, muted: false })),
@@ -818,21 +833,47 @@ function fillGroup(ul, rows) {
   ul.hidden = !rows.length;
 }
 
+// Workspace storage total (#115), shown above the channel list so the user sees the aggregate
+// before purging anything.
+function renderDataTotal(total) {
+  if (!dmTotal) return;
+  if (!total || !total.channels) {
+    dmTotal.hidden = true;
+    return;
+  }
+  dmTotal.hidden = false;
+  dmTotal.textContent =
+    "Total stored: " +
+    fmtN(total.messages) + " msgs · " +
+    fmtN(total.threads) + " threads · " +
+    fmtN(total.files) + " files · ~" +
+    fmtBytes(total.bytes) +
+    " across " + total.channels + " channels";
+}
+
 function refreshDataMgmt() {
-  chrome.storage.local.get(["slackerSeenChannels", "slackerSeenThreads"], (r) => {
-    const bySeen = (a, b) => (b.seen || 0) - (a.seen || 0);
-    const chans = Object.values(r.slackerSeenChannels || {}).sort(bySeen);
-    const threads = Object.values(r.slackerSeenThreads || {}).sort(bySeen);
-    const channelNames = {};
-    chans.forEach((c) => {
-      if (c.name) channelNames[c.id] = c.name;
-    });
-    // DM ids are D-prefixed; C (public/private) and G (legacy group) are channels.
-    fillGroup(dmChannels, chans.filter((c) => !/^D/.test(c.id)).map(channelRow));
-    fillGroup(dmDms, chans.filter((c) => /^D/.test(c.id)).map(channelRow));
-    fillGroup(dmThreads, threads.map((t) => threadRow(t, channelNames)));
-    dmEmpty.hidden = !!(chans.length || threads.length);
-  });
+  // Ask the daemon for a fresh per-channel breakdown (#115); it lands in slackerChannelStats and the
+  // next refresh tick renders it. Cheap query; the SW no-ops it when the socket is down.
+  chrome.runtime.sendMessage({ cmd: "queryDataStats" }, () => void chrome.runtime.lastError);
+  chrome.storage.local.get(
+    ["slackerSeenChannels", "slackerSeenThreads", "slackerChannelStats", "slackerChannelStatsTotal"],
+    (r) => {
+      const stats = r.slackerChannelStats || {};
+      const bySeen = (a, b) => (b.seen || 0) - (a.seen || 0);
+      const chans = Object.values(r.slackerSeenChannels || {}).sort(bySeen);
+      const threads = Object.values(r.slackerSeenThreads || {}).sort(bySeen);
+      const channelNames = {};
+      chans.forEach((c) => {
+        if (c.name) channelNames[c.id] = c.name;
+      });
+      renderDataTotal(r.slackerChannelStatsTotal);
+      // DM ids are D-prefixed; C (public/private) and G (legacy group) are channels.
+      fillGroup(dmChannels, chans.filter((c) => !/^D/.test(c.id)).map((c) => channelRow(c, stats)));
+      fillGroup(dmDms, chans.filter((c) => /^D/.test(c.id)).map((c) => channelRow(c, stats)));
+      fillGroup(dmThreads, threads.map((t) => threadRow(t, channelNames)));
+      dmEmpty.hidden = !!(chans.length || threads.length);
+    }
+  );
 }
 
 // --- Auth token (#93) ---

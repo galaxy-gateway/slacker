@@ -49,6 +49,7 @@ li button.danger { color: #ff6b8a; border-color: #5a2030; }
 .dm-h { font-size: 11px; color: #9b9b9b; text-transform: uppercase; letter-spacing: 0.5px; margin: 10px 0 0; }
 li .dm-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 li .dm-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 10px; color: #9b9b9b; }
+.dm-total { margin: 6px 0; font-weight: 600; color: #cfcfcf; }
 li button.dm-open { color: #36c5f0; border-color: #2a4a5a; flex: none; }
 
 /* Rail badges (#74): glanceable per-tab state without opening the tab. */

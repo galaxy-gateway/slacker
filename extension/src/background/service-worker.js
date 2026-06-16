@@ -96,6 +96,21 @@ function connect() {
       // Store metrics for the bottom bar / popup (#69).
       chrome.storage.local.set({ slackerMetrics: msg.data });
     }
+    if (msg.type === P.DATA_STATS) {
+      // Per-channel storage breakdown for the Data management tab (#115). Keep a by-id map for
+      // O(1) row lookup plus a workspace total; the popup re-renders via storage.onChanged.
+      const channels = (msg.data && msg.data.channels) || [];
+      const byId = {};
+      const total = { channels: channels.length, messages: 0, threads: 0, files: 0, bytes: 0 };
+      channels.forEach((c) => {
+        byId[c.channel_id] = c;
+        total.messages += c.messages || 0;
+        total.threads += c.threads || 0;
+        total.files += c.files || 0;
+        total.bytes += c.bytes || 0;
+      });
+      chrome.storage.local.set({ slackerChannelStats: byId, slackerChannelStatsTotal: total });
+    }
     if (msg.type === P.QUEUED_LIST) {
       // Approval queue (#89): persist for the popup; it re-renders via storage.onChanged.
       chrome.storage.local.set({ slackerQueuedWrites: msg.data });
@@ -330,6 +345,11 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
   // Popup data-management action (#57): mute / exclude / forget, sent to the daemon as a frame.
   if (payload && payload.cmd === "dataAction") {
     enqueue({ type: P.DATA_ACTION, data: { action: payload.action, args: payload.args || {} } });
+  }
+  // Popup opened the Data tab (#115): pull a fresh per-channel storage breakdown now rather than
+  // waiting up to one keepalive tick.
+  if (payload && payload.cmd === "queryDataStats") {
+    enqueue({ type: P.QUERY_DATA_STATS });
   }
   // Backed-up indicator (#58): a content script asks which visible ts are stored.
   if (payload && payload.cmd === "queryStored") {
@@ -580,6 +600,7 @@ chrome.alarms.onAlarm.addListener((alarm) => {
     try {
       ws.send(JSON.stringify({ type: P.PING }));
       ws.send(JSON.stringify({ type: P.QUERY_STATS })); // refresh metrics for the bar (#69)
+      ws.send(JSON.stringify({ type: P.QUERY_DATA_STATS })); // per-channel storage breakdown (#115)
       ws.send(JSON.stringify({ type: P.QUERY_QUEUED })); // refresh approval queue + badge (#89)
     } catch {}
   designateScraperTab(); // keep the scraper-tab designation + role labels current
