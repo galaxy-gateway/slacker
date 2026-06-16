@@ -4,20 +4,32 @@ Transport: WebSocket text frames, one JSON object per frame, shape `{ "type": ..
 Endpoint: `ws://127.0.0.1:8765` (default). Source of truth: `extension/src/shared/protocol.js` and
 `server/src/protocol.rs` — keep this doc in sync with both.
 
-**Protocol version:** current `7` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). v2 added
+**Protocol version:** current `8` (`SLACKER_PROTOCOL.VERSION` / `protocol::PROTOCOL_VERSION`). v2 added
 the `command` / `command_result` relay frames; v7 (#89) the `query_queued` / `resolve_queued` /
-`queued_list` approval-queue frames. The
+`queued_list` approval-queue frames; v8 (#93) made `hello` carry a required `token`. The
 extension sends `protocol_version` in `hello`; the daemon returns its version in `ack` and logs a
 warning on mismatch, and the extension popup shows a warning. Bump it when a frame shape changes
 incompatibly.
 
+## Authentication (#93)
+
+The daemon mints a 32-byte shared token on first run (`~/.local/share/slacker/token`, mode 0600;
+`SLACKER_TOKEN` overrides). The **first frame** on every connection must be a `hello` carrying the
+matching `token`; anything else — wrong/missing token, or a non-`hello` first frame — is closed with
+WebSocket code **4001** before it can touch the DB. The extension stores the token (pasted once in
+the popup) and sends it on every (re)connect; on a 4001 close it surfaces an auth issue and stops
+reconnect-looping until the token is updated. The control socket (`control.sock`) requires the same
+token as a `token` field on each request and is chmod 0600. Token model is localhost single-user —
+not TLS, not multi-user.
+
 ## Extension → daemon
 
 ### `hello`
-First frame after connect; labels the workspace/user and declares the protocol version.
+First frame after connect; authenticates (token), labels the workspace/user, declares the version.
 ```json
-{ "type": "hello", "data": { "workspace": "acme.slack.com", "user": "cody", "url": "https://app.slack.com/...", "protocol_version": 1 } }
+{ "type": "hello", "data": { "workspace": "acme.slack.com", "user": "cody", "url": "https://app.slack.com/...", "protocol_version": 8, "token": "<64-hex>" } }
 ```
+A `hello` with a missing/invalid `token`, or any non-`hello` first frame, is closed with code `4001`.
 
 ### `message`
 A channel message (root list). Reactions and file/snippet attachments may be included inline.

@@ -70,27 +70,32 @@ pub fn control_path() -> PathBuf {
         .join("control.sock")
 }
 
-/// Run the control-socket server until the process exits. Removes any stale socket file first.
-pub async fn serve(path: PathBuf, handler: Handler) -> Result<()> {
+/// Run the control-socket server until the process exits. Removes any stale socket file first and
+/// tightens it to 0600 so only the owner can issue commands (#93); `token` is required on every
+/// request (defense in depth on top of the Unix-socket file mode).
+pub async fn serve(path: PathBuf, handler: Handler, token: String) -> Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir).ok();
     }
     let _ = std::fs::remove_file(&path); // clear a stale socket from a previous run
     let listener = UnixListener::bind(&path)?;
+    crate::auth::set_mode_600(&path); // chmod after bind — owner-only
     tracing::info!(socket = %path.display(), "control socket listening");
 
+    let token = Arc::new(token);
     loop {
         let (stream, _) = listener.accept().await?;
         let handler = handler.clone();
+        let token = token.clone();
         tokio::spawn(async move {
-            if let Err(e) = handle_conn(stream, handler).await {
+            if let Err(e) = handle_conn(stream, handler, token).await {
                 tracing::debug!(error = %e, "control connection ended");
             }
         });
     }
 }
 
-async fn handle_conn(stream: UnixStream, handler: Handler) -> Result<()> {
+async fn handle_conn(stream: UnixStream, handler: Handler, token: Arc<String>) -> Result<()> {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     while let Some(line) = lines.next_line().await? {
@@ -107,6 +112,16 @@ async fn handle_conn(stream: UnixStream, handler: Handler) -> Result<()> {
                 .unwrap_or_default()
                 .to_string()
         };
+        // Reject any request that does not carry the matching token (#93).
+        if !crate::auth::token_eq(&str_at("token"), &token) {
+            let mut s = serde_json::to_string(
+                &json!({ "ok": false, "error": "auth: invalid control token" }),
+            )?;
+            s.push('\n');
+            write.write_all(s.as_bytes()).await?;
+            write.flush().await?;
+            continue;
+        }
         let ident = Identity {
             agent: str_at("agent"),
             session_id: str_at("session_id"),
@@ -137,11 +152,13 @@ pub async fn call(action: &str, args: Value) -> Result<Value> {
     let (read, mut write) = stream.into_split();
 
     let ident = client_identity();
+    let token = crate::auth::read_token()?;
     let mut req = serde_json::to_string(&json!({
         "action": action,
         "args": args,
         "agent": ident.agent,
         "session_id": ident.session_id,
+        "token": token,
     }))?;
     req.push('\n');
     write.write_all(req.as_bytes()).await?;

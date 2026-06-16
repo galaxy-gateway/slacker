@@ -108,6 +108,12 @@ db-stats: ## Show row counts and key stats in the database
 db-reset: ## Delete the database (and WAL/SHM sidecars)
 	rm -f "$(DB)" "$(DB)-wal" "$(DB)-shm" && echo "removed $(DB)"
 
+TOKEN := $(dir $(DB))token
+.PHONY: token
+token: ## Print the daemon auth token (paste into the extension popup); start the daemon once to mint it
+	@if [ -f "$(TOKEN)" ]; then cat "$(TOKEN)"; echo; else \
+		echo "no token yet at $(TOKEN) — start the daemon once (make serve) to mint it" >&2; exit 1; fi
+
 # ---- agent registration ----
 .PHONY: mcp-register
 mcp-register: release ## Register the MCP server with Claude Code (`claude mcp add`)

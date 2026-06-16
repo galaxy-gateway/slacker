@@ -12,6 +12,8 @@ async fn control_socket_round_trip() {
     let dir = tempfile::tempdir().unwrap();
     let sock = dir.path().join("c.sock");
     std::env::set_var("SLACKER_CONTROL", &sock);
+    // Auth (#93): pin a token so serve + call agree without touching the real token file.
+    std::env::set_var("SLACKER_TOKEN", "test-control-token");
 
     // Handler echoes the action + args + caller identity (#88) back as data.
     let handler: control::Handler = Arc::new(|action, args, ident| {
@@ -26,7 +28,9 @@ async fn control_socket_round_trip() {
     });
     let serve_path = sock.clone();
     tokio::spawn(async move {
-        control::serve(serve_path, handler).await.ok();
+        control::serve(serve_path, handler, "test-control-token".to_string())
+            .await
+            .ok();
     });
 
     // Wait for the socket to bind.
@@ -50,5 +54,13 @@ async fn control_socket_round_trip() {
     // Same process, same session id on the next call.
     let res2 = control::call("ping", json!({})).await.unwrap();
     assert_eq!(res2["session_id"].as_str().unwrap(), sid);
+
+    // Wrong token is rejected (#93): the client sends whatever SLACKER_TOKEN holds; a mismatch must
+    // surface as an error, not run the handler.
+    std::env::set_var("SLACKER_TOKEN", "wrong-token");
+    let bad = control::call("ping", json!({})).await;
+    assert!(bad.is_err(), "wrong control token must be rejected");
+    std::env::set_var("SLACKER_TOKEN", "test-control-token");
+
     std::env::remove_var("SLACKER_AGENT_NAME");
 }

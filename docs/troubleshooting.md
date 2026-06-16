@@ -1,5 +1,21 @@
 # Troubleshooting & common issues
 
+## Popup stays disconnected with an auth warning (#93)
+
+The daemon refuses connections without the shared token. The popup **Status** tab shows
+*Daemon rejected the token* or *No token set*.
+
+1. Print the daemon's token: `make token` (file: `~/.local/share/slacker/token`). If it says no token
+   exists yet, start the daemon once (`make serve`) to mint it.
+2. Paste it into **Daemon token** → **Save token** in the popup. The status should go green.
+3. On a 4001 close the extension stops auto-reconnecting on purpose (no point looping on a bad
+   token); saving a new token clears that and reconnects immediately.
+4. Token mismatch usually means the daemon's token file was regenerated (e.g. deleted) or you set
+   `SLACKER_TOKEN` for the daemon but not in the popup. Make both sides agree.
+5. The MCP server reads the token file beside `SLACKER_DB` automatically — if MCP control calls fail
+   with *invalid control token*, make sure `slacker-mcp` runs as the same user with the same
+   `SLACKER_DB`, or set `SLACKER_TOKEN` in its environment.
+
 ## Nothing is being captured / DB stays empty
 
 1. **Daemon running?** `./target/release/slacker-daemon` should log `listening ws://127.0.0.1:8765`.

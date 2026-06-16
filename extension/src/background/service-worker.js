@@ -12,6 +12,8 @@ const MAX_BACKOFF = 30000;
 const queue = []; // outbound payloads buffered while disconnected
 let rules = []; // alert rules, mirrored from chrome.storage
 let writeConfig = null; // write-as-user policy, mirrored from chrome.storage
+let token = ""; // shared auth token (#93), mirrored from chrome.storage
+let authFailed = false; // daemon rejected our token (close 4001) — stop reconnect-looping until reset
 
 function isOpen() {
   return ws && ws.readyState === WebSocket.OPEN;
@@ -31,6 +33,8 @@ function enqueue(payload) {
 
 function connect() {
   if (isOpen() || (ws && ws.readyState === WebSocket.CONNECTING)) return;
+  // Bad token: do not hammer the daemon with reconnects (#93). Wait for a new token (setToken).
+  if (authFailed) return;
   try {
     ws = new WebSocket(P.WS_URL);
   } catch (e) {
@@ -40,6 +44,14 @@ function connect() {
 
   ws.onopen = () => {
     backoff = 1000;
+    // Authenticate first (#93): the daemon closes the connection unless the FIRST frame is a hello
+    // carrying the valid token. Send it directly (not via the queue) so it precedes any frame that
+    // was queued while we were disconnected.
+    try {
+      ws.send(JSON.stringify({ type: P.HELLO, data: { token, protocol_version: P.VERSION } }));
+    } catch (e) {
+      /* send failure surfaces via onclose */
+    }
     // Push current rules so the daemon evaluates alerts our way.
     enqueue({ type: P.SET_RULES, data: { rules } });
     // Re-push write policy: the daemon's copy resets across our restarts, so it
@@ -57,6 +69,9 @@ function connect() {
       return;
     }
     if (msg.type === P.ACK) {
+      // Authenticated: clear any stale auth-failed state.
+      authFailed = false;
+      chrome.storage.local.remove("slackerAuthFailed");
       const dv = msg.data && msg.data.protocol_version;
       if (dv != null && dv !== P.VERSION) {
         console.warn(`Slacker protocol mismatch: extension v${P.VERSION}, daemon v${dv}`);
@@ -97,7 +112,15 @@ function connect() {
     }
   };
 
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
+    // 4001 = daemon rejected our token (#93). Surface it as a Status issue and STOP reconnecting —
+    // a tight reconnect loop on a bad token is pointless and noisy. Cleared when a new token is set.
+    if (ev && ev.code === 4001) {
+      authFailed = true;
+      chrome.storage.local.set({ slackerAuthFailed: (ev.reason || "auth failed") });
+      setStatus("disconnected");
+      return;
+    }
     setStatus("disconnected");
     scheduleReconnect();
   };
@@ -333,6 +356,20 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     chrome.storage.local.set({ slackerWriteConfig: payload.config });
     enqueue({ type: P.SET_WRITE_CONFIG, data: payload.config });
   }
+  // Auth token set/changed in the popup (#93): persist, clear any auth-failed state, and reconnect
+  // so the new token is presented on a fresh hello.
+  if (payload && payload.cmd === "setToken") {
+    token = (payload.token || "").trim();
+    chrome.storage.local.set({ slackerToken: token });
+    authFailed = false;
+    chrome.storage.local.remove("slackerAuthFailed");
+    try {
+      if (ws) ws.close();
+    } catch (e) {
+      /* ignore */
+    }
+    connect();
+  }
   // Approval queue (#89): popup asks for / resolves queued writes. Resolution is HUMAN-only —
   // these frames originate from popup clicks, never from any agent-reachable path.
   if (payload && payload.cmd === "queryQueued") {
@@ -559,10 +596,11 @@ chrome.windows.onFocusChanged.addListener((winId) => {
 // A closed tab may be the scraper tab — re-designate so a remaining tab takes over.
 chrome.tabs.onRemoved.addListener(() => designateScraperTab());
 
-// Load persisted rules + write policy then connect on startup/install.
-chrome.storage.local.get(["slackerRules", "slackerWriteConfig"], (r) => {
+// Load persisted rules + write policy + auth token then connect on startup/install.
+chrome.storage.local.get(["slackerRules", "slackerWriteConfig", "slackerToken"], (r) => {
   rules = r.slackerRules || [];
   writeConfig = r.slackerWriteConfig || null;
+  token = r.slackerToken || "";
   connect();
 });
 updateBadge(); // reflect last-known state immediately on (re)start

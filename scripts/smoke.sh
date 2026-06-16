@@ -10,6 +10,9 @@ CTRL="$(mktemp -u -t slacker-smoke-ctrl.XXXXXX.sock)"  # isolate the control soc
 ADDR="127.0.0.1:8799"
 DAEMON="$SERVER/target/debug/slacker-daemon"
 MCP="$SERVER/target/debug/slacker-mcp"
+# Auth (#93): pin a token for the run. The daemon uses it (env override), the WS clients send it in
+# hello, and the MCP control calls read it (inherited env). A wrong/missing token must be rejected.
+export SLACKER_TOKEN="smoke-test-token-$$"
 
 [ -x "$DAEMON" ] || { echo "build first: make build"; exit 1; }
 command -v node >/dev/null    || { echo "node required"; exit 1; }
@@ -32,7 +35,7 @@ const addr = process.argv[2];
 const ws = new WebSocket(`ws://${addr}`);
 const send = (type, data) => ws.send(JSON.stringify({ type, data }));
 ws.onopen = async () => {
-  send('hello', { workspace: 'acme.slack.com', user: 'cody' });
+  send('hello', { workspace: 'acme.slack.com', user: 'cody', token: process.env.SLACKER_TOKEN });
   send('set_rules', { rules: [{ kind: 'keyword', pattern: 'deploy', enabled: 1 }] });
   await new Promise(r => setTimeout(r, 150));
   send('message', { channel_id: 'C123', channel_name: 'general', ts: '1717600000.001', user: 'alice', text: 'hello world', reactions: [{ emoji: 'wave', count: 2 }] });
@@ -60,6 +63,23 @@ ALERTS=$(sqlite3 "$DB" "select count(*) from alerts;")
 
 SUBSCRIBED=$(sqlite3 "$DB" "select subscribed from threads where channel_id='C123' and root_ts='1717600010.004';")
 [ "$SUBSCRIBED" = "1" ] || { echo "FAIL: threads_page frame not auto-subscribed (got '$SUBSCRIBED')"; exit 1; }
+
+echo "--- auth: tokenless WS rejected (#93) ---"
+# A connection whose hello carries a bad token must be closed (4001) and ingest nothing.
+node - "$ADDR" <<'JS'
+const addr = process.argv[2];
+const ws = new WebSocket(`ws://${addr}`);
+let code = 0;
+ws.onopen = () => {
+  ws.send(JSON.stringify({ type: 'hello', data: { workspace: 'x', token: 'WRONG-TOKEN' } }));
+  ws.send(JSON.stringify({ type: 'message', data: { channel_id: 'C999', ts: '1.0', user: 'mallory', text: 'injected', reactions: [] } }));
+};
+ws.onclose = (e) => { code = e.code; console.log('closed code=' + e.code); process.exit(code === 4001 ? 0 : 1); };
+setTimeout(() => { console.error('FAIL: bad-token connection was not closed'); process.exit(1); }, 2000);
+JS
+INJECTED=$(sqlite3 "$DB" "select count(*) from messages where channel_id='C999';")
+[ "$INJECTED" = "0" ] || { echo "FAIL: tokenless client ingested $INJECTED message(s)"; exit 1; }
+echo "tokenless WS rejected, nothing ingested"
 
 echo "--- mcp read ---"
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_messages","arguments":{"query":"deploy"}}}' \
@@ -132,7 +152,7 @@ ws.onmessage = (e) => {
   }
 };
 ws.onopen = async () => {
-  send('hello', { workspace: 'acme.slack.com', user: 'cody', protocol_version: 7 });
+  send('hello', { workspace: 'acme.slack.com', user: 'cody', protocol_version: 8, token: process.env.SLACKER_TOKEN });
   send('set_write_config', { enabled: true, dry_run: false, mode: 'queue', allowlist: [], block_broadcast: true, rate_per_min: 10 });
   await new Promise(r => setTimeout(r, 300));
 

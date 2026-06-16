@@ -14,7 +14,8 @@ const SLACKER_PROTOCOL = {
   // v6 (additive, no bump): thread frames may carry source: "threads_page" — the daemon
   // auto-subscribes threads ingested from the aggregated Threads view
   // v7 (#89): adds query_queued / resolve_queued / queued_list for the approval queue
-  VERSION: 7,
+  // v8 (#93): hello carries a required token; the daemon closes unauthenticated connections (4001)
+  VERSION: 8,
 
   // extension -> daemon
   HELLO: "hello",

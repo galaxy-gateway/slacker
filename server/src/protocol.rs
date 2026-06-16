@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 /// v5 (#65): adds `query_thread_state` / `thread_state`.
 /// v6 (#69): adds `query_stats` / `stats`.
 /// v7 (#89): adds `query_queued` / `resolve_queued` / `queued_list` for the approval queue.
-pub const PROTOCOL_VERSION: u32 = 7;
+/// v8 (#93): `hello` gains a required `token` field; the daemon closes unauthenticated connections.
+pub const PROTOCOL_VERSION: u32 = 8;
 
 #[derive(Debug, Clone, Deserialize)]
 #[serde(tag = "type", content = "data", rename_all = "snake_case")]
@@ -102,6 +103,10 @@ pub struct Hello {
     /// Extension's wire-contract version. 0 if an older extension omits it.
     #[serde(default)]
     pub protocol_version: u32,
+    /// Shared auth token (#93). The daemon closes the connection unless the first hello carries the
+    /// matching token. Empty when an older/misconfigured client omits it.
+    #[serde(default)]
+    pub token: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]

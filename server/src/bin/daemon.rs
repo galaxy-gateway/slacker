@@ -13,6 +13,8 @@ use futures_util::{SinkExt, StreamExt};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, oneshot, Mutex, RwLock};
 use tokio::time::timeout;
+use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
+use tokio_tungstenite::tungstenite::protocol::CloseFrame;
 use tokio_tungstenite::tungstenite::Message as WsMessage;
 
 use serde_json::{json, Value};
@@ -77,6 +79,9 @@ struct State {
     /// kept in sync with the DB on every mute change. Thread key is (channel_id, root_ts).
     muted_channels: RwLock<HashSet<String>>,
     muted_threads: RwLock<HashSet<(String, String)>>,
+    /// Shared auth token (#93). A WS connection must present it in `hello` before any frame is
+    /// processed; the control socket validates it per request.
+    token: String,
 }
 
 impl State {
@@ -1222,6 +1227,11 @@ async fn main() -> Result<()> {
     let path = slacker::db_path();
     tracing::info!(db = %path.display(), "opening database");
     let db = db::open(&path).await?;
+    // Auth token (#93): mint on first run, then tighten the token + DB to 0600 (warns if either was
+    // group/world readable). The token gates the WS and control socket below.
+    let token = slacker::auth::load_or_create_token()?;
+    slacker::auth::enforce_owner_only(&slacker::auth::token_path());
+    slacker::auth::enforce_owner_only(&path);
     let rules = db::load_rules(&db).await.unwrap_or_default();
     let muted_channels: HashSet<String> = db::load_muted_channels(&db)
         .await
@@ -1241,6 +1251,7 @@ async fn main() -> Result<()> {
         next_id: AtomicU64::new(1),
         muted_channels: RwLock::new(muted_channels),
         muted_threads: RwLock::new(muted_threads),
+        token,
     });
 
     // Control socket (#10): let slacker-mcp trigger relayed commands.
@@ -1307,8 +1318,9 @@ async fn main() -> Result<()> {
             fut
         });
         let sock = control::control_path();
+        let ctrl_token = state.token.clone();
         tokio::spawn(async move {
-            if let Err(e) = control::serve(sock, handler).await {
+            if let Err(e) = control::serve(sock, handler, ctrl_token).await {
                 tracing::error!(error = %e, "control socket server stopped");
             }
         });
@@ -1389,6 +1401,14 @@ async fn main() -> Result<()> {
     }
 
     let addr = std::env::var("SLACKER_WS_ADDR").unwrap_or_else(|_| "127.0.0.1:8765".into());
+    // The token model assumes loopback only (#93). Binding a routable interface exposes the port to
+    // the network — warn loudly; auth still applies but this is outside the threat model.
+    if !addr.starts_with("127.0.0.1")
+        && !addr.starts_with("localhost")
+        && !addr.starts_with("[::1]")
+    {
+        tracing::warn!(%addr, "WS bound to a non-loopback address — exposed beyond localhost; the token is the only guard");
+    }
     let listener = TcpListener::bind(&addr).await?;
     tracing::info!(%addr, "listening ws://{addr}");
 
@@ -1406,6 +1426,44 @@ async fn main() -> Result<()> {
 async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
     let ws = tokio_tungstenite::accept_async(stream).await?;
     let (mut write, mut rx) = ws.split();
+
+    // Auth handshake (#93): the FIRST frame must be a `hello` carrying the valid token. Anything
+    // else — wrong/missing token, or a non-hello frame (e.g. a fabricated `message`) — is closed
+    // before it can touch the DB. Done before the writer task is spawned so we still own `write` to
+    // send the close frame; a rejected client never gets registered as the extension.
+    let close = |reason: &'static str| {
+        WsMessage::Close(Some(CloseFrame {
+            code: CloseCode::Library(4001),
+            reason: reason.into(),
+        }))
+    };
+    loop {
+        match rx.next().await {
+            Some(Ok(WsMessage::Text(t))) => match serde_json::from_str::<Inbound>(&t) {
+                Ok(Inbound::Hello(h)) => {
+                    if slacker::auth::token_eq(&h.token, &state.token) {
+                        tracing::info!(workspace = %h.workspace, protocol = h.protocol_version, "extension authenticated");
+                        break;
+                    }
+                    tracing::warn!("ws auth failed: bad/missing token — closing");
+                    let _ = write.send(close("auth: invalid token")).await;
+                    return Ok(());
+                }
+                Ok(_) => {
+                    tracing::warn!("ws auth failed: first frame was not a hello — closing");
+                    let _ = write.send(close("auth: hello required")).await;
+                    return Ok(());
+                }
+                Err(e) => {
+                    tracing::debug!(error = %e, "bad frame before auth — ignoring");
+                }
+            },
+            Some(Ok(WsMessage::Ping(_))) => {}
+            Some(Ok(WsMessage::Close(_))) | None => return Ok(()),
+            Some(Ok(_)) => {}
+            Some(Err(e)) => return Err(e.into()),
+        }
+    }
     tracing::info!("extension connected");
 
     // A writer task drains an mpsc so the daemon can push frames (alerts, commands) to the
@@ -1428,6 +1486,13 @@ async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
         }
     });
     *state.ext_tx.lock().await = Some(out_tx.clone());
+    // Ack the authenticated hello so the extension clears any auth-failed state and learns our
+    // protocol version (the handshake above consumed that hello).
+    out_tx
+        .send(Outbound::Ack(AckData {
+            protocol_version: PROTOCOL_VERSION,
+        }))
+        .ok();
 
     while let Some(frame) = rx.next().await {
         let frame = frame?;

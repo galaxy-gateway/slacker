@@ -55,6 +55,19 @@ Run it under launchd/systemd/`tmux` so it stays up. (If you change `SLACKER_WS_A
 3. **Load unpacked** → select the `extension/` directory
 4. Open `https://app.slack.com`. Click the Slacker toolbar icon → popup should show **connected**.
 
+## 3a. Paste the auth token (#93)
+
+The daemon refuses unauthenticated connections. On its first run it mints a token at
+`~/.local/share/slacker/token` (mode 0600). Print it and paste it into the extension once:
+
+```
+make token
+```
+
+In the popup **Status** tab, paste it into **Daemon token** and click **Save token**. Until a valid
+token is set the popup shows an auth warning and the status stays disconnected. (`SLACKER_TOKEN`
+overrides the file on the daemon side if you prefer to manage it yourself.)
+
 ## 3b. Backfill a channel's history
 
 Scraping only captures messages that render as you browse. To pull a channel's older history into

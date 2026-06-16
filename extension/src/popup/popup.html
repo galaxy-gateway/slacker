@@ -43,6 +43,17 @@
           </div>
           <div id="issues"></div>
           <button id="issues-dismiss-all" class="warn-dismiss" type="button" hidden>Ignore all for session</button>
+
+          <h2>Auth token</h2>
+          <div class="warn" id="auth-warn" hidden></div>
+          <label class="fld">Daemon token (paste once)
+            <input type="password" id="auth-token" autocomplete="off" spellcheck="false" placeholder="paste the token" />
+          </label>
+          <div class="row">
+            <button id="auth-save">Save token</button>
+            <button id="auth-show" type="button">Show</button>
+          </div>
+          <div class="muted">Required (#93). Print it on the daemon host with <code>make token</code> (file: <code>~/.local/share/slacker/token</code>). Stored locally in this browser only.</div>
         </section>
 
         <section data-tab="capture" hidden>

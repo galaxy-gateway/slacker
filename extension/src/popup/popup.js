@@ -835,15 +835,52 @@ function refreshDataMgmt() {
   });
 }
 
+// --- Auth token (#93) ---
+const authToken = document.getElementById("auth-token");
+const authSave = document.getElementById("auth-save");
+const authShow = document.getElementById("auth-show");
+const authWarn = document.getElementById("auth-warn");
+
+authSave.addEventListener("click", () => {
+  const t = (authToken.value || "").trim();
+  chrome.runtime.sendMessage({ cmd: "setToken", token: t }, () => void chrome.runtime.lastError);
+});
+authShow.addEventListener("click", () => {
+  const showing = authToken.type === "text";
+  authToken.type = showing ? "password" : "text";
+  authShow.textContent = showing ? "Show" : "Hide";
+});
+
+function refreshAuth() {
+  chrome.storage.local.get(["slackerToken", "slackerAuthFailed"], (r) => {
+    // Only overwrite the field when the user is not mid-edit.
+    if (document.activeElement !== authToken) authToken.value = r.slackerToken || "";
+    if (r.slackerAuthFailed) {
+      authWarn.hidden = false;
+      authWarn.className = "warn warn-amber";
+      authWarn.textContent =
+        "⚠ Daemon rejected the token (" + r.slackerAuthFailed + "). Paste the current token and save.";
+    } else if (!r.slackerToken) {
+      authWarn.hidden = false;
+      authWarn.className = "warn";
+      authWarn.textContent = "No token set — the daemon will refuse the connection until you save one.";
+    } else {
+      authWarn.hidden = true;
+    }
+  });
+}
+
 refreshStatus();
 refreshBackfill();
 refreshThreadsBackfill();
 refreshRotator();
 refreshDataMgmt();
+refreshAuth();
 setInterval(() => {
   refreshStatus();
   refreshBackfill();
   refreshThreadsBackfill();
   refreshRotator();
   refreshDataMgmt();
+  refreshAuth();
 }, 1000);
