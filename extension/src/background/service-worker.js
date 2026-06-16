@@ -172,14 +172,19 @@ function trySendCommand(tabId, action, args) {
 }
 
 // Candidate tabs for a relayed command, best first (#100). tabs.query returns creation order, not
-// focus order — with a second Slack window, tabs[0] is often the wrong one. Rank: the user-pinned
-// rotator tab first (designated driver, safe to steer), then real client pages over other
-// *.slack.com pages, then visible (active-in-window) tabs over hidden ones — Slack only renders
-// visible tabs, so scrapes on a hidden tab return stale or empty DOM.
+// focus order — with a second Slack window, tabs[0] is often the wrong one. Rank: the designated
+// background scraper tab first (the tab we already steer for automated scraping — keep on-demand
+// scrapes/writes off the user's main view too), then the user-pinned rotator tab, then real client
+// pages over other *.slack.com pages, then visible (active-in-window) tabs over hidden ones — Slack
+// only renders visible tabs, so scrapes on a hidden tab return stale or empty DOM.
 async function orderedSlackTabs() {
   const tabs = await querySlackTabs();
-  const { slackerRotatorPinnedTabId } = await getLocal(["slackerRotatorPinnedTabId"]);
+  const { slackerRotatorPinnedTabId, slackerScraperTabId } = await getLocal([
+    "slackerRotatorPinnedTabId",
+    "slackerScraperTabId",
+  ]);
   const score = (t) =>
+    (t.id === slackerScraperTabId ? 0 : 8) +
     (t.id === slackerRotatorPinnedTabId ? 0 : 4) +
     (/^https:\/\/app\.slack\.com\/client\//.test(t.url || "") ? 0 : 2) +
     (t.active ? 0 : 1);
@@ -340,7 +345,13 @@ chrome.runtime.onMessage.addListener((payload, _sender, sendResponse) => {
     });
   }
   if (payload && payload.cmd === "rotatorChanged") {
+    designateScraperTab(); // a pin change can move the scraper tab
     rotateTick(); // reconcile immediately on popup config change (don't wait for keepalive)
+  }
+  // A freshly-loaded content script asks for its tab role so scraping is gated correctly without
+  // waiting up to one keepalive tick (#tab-roles).
+  if (payload && payload.cmd === "requestTabRole") {
+    designateScraperTab();
   }
   if (payload && payload.cmd === "selectorHealth") {
     chrome.storage.local.set({ slackerSelectorBroken: payload.state === "broken" }, updateBadge);
@@ -390,10 +401,12 @@ const focusedTabId = () =>
 async function pickScraperTab() {
   const tabs = await querySlackTabs();
   if (!tabs.length) return { tab: null, reason: "no-slack-tab" };
-  const { slackerRotatorPinnedTabId, slackerFocusedTabId } = await getLocal([
-    "slackerRotatorPinnedTabId",
-    "slackerFocusedTabId",
-  ]);
+  const { slackerRotatorPinnedTabId, slackerFocusedTabId, slackerRotatorAllowForeground } =
+    await getLocal([
+      "slackerRotatorPinnedTabId",
+      "slackerFocusedTabId",
+      "slackerRotatorAllowForeground",
+    ]);
   // User-pinned tab wins, as long as it still exists.
   if (slackerRotatorPinnedTabId != null) {
     const pinned = tabs.find((t) => t.id === slackerRotatorPinnedTabId);
@@ -404,12 +417,58 @@ async function pickScraperTab() {
   // non-browser window like DevTools holds focus).
   const focused = slackerFocusedTabId != null ? slackerFocusedTabId : await focusedTabId();
   const candidates = tabs.filter((t) => t.id !== focused);
-  if (!candidates.length) return { tab: null, reason: "only-focused-tab" };
+  if (!candidates.length) {
+    // Only the tab the user is actively using is open. By default we refuse to auto-navigate it
+    // (that is exactly the disruption we avoid). The user can opt in (popup) to fall back to the
+    // foreground tab when there is no other choice — they accept that the rotator will navigate the
+    // tab they are reading. Surfaced with a hard warning in the status bar.
+    if (slackerRotatorAllowForeground) {
+      const fg = tabs.find((t) => t.id === focused) || tabs[0];
+      return { tab: fg, foreground: true };
+    }
+    return { tab: null, reason: "only-focused-tab" };
+  }
   // Prefer a tab that is the active (foreground) tab of its window — Slack only renders a visible
   // tab, so a hidden background tab cannot be scraped. (active:true in a non-focused window = visible
   // but not the user's tab — ideal.)
   const visible = candidates.find((t) => t.active);
   return { tab: visible || candidates[0], count: candidates.length, hidden: !visible };
+}
+
+// Designate which Slack tab the rotator auto-navigates, and tell every Slack tab its role
+// (#tab-roles). Passive scraping happens in ALL tabs (scraper.js captures whatever the user views);
+// only *automatic navigation* is confined to a single background tab so it never disrupts the tab
+// the user is reading. pickScraperTab honours a user-pinned tab, else an auto-picked non-focused
+// tab, else (opt-in) the foreground tab as a last resort. We push the role to each tab (the SW
+// knows tab ids; content scripts do not know their own) so statuspill.js can label tabs and warn
+// when the rotator is driving — or cannot drive — the active tab. The designated tab id is also
+// kept in storage so on-demand scrapes/writes (orderedSlackTabs) prefer it over the user's view.
+async function designateScraperTab() {
+  const tabs = await querySlackTabs();
+  const cfg = await getLocal(["slackerRotatorEnabled", "slackerWatchlist", "slackerFocusedTabId"]);
+  const rotating = !!cfg.slackerRotatorEnabled && (cfg.slackerWatchlist || []).length > 0;
+  const pick = await pickScraperTab();
+  const id = pick.tab ? pick.tab.id : null;
+  await setLocal({ slackerScraperTabId: id });
+  const sendRole = (tabId, role, note) =>
+    chrome.tabs.sendMessage(tabId, { cmd: "tabRole", role, note: note || null }, () =>
+      void chrome.runtime.lastError
+    );
+  tabs.forEach((t) => {
+    // When the rotator is off, no tab is auto-driven — every tab is a normal passive-scraping tab.
+    if (!rotating) return sendRole(t.id, "main", "rotator-off");
+    if (id != null && t.id === id) {
+      if (pick.foreground) return sendRole(t.id, "rotation-fg", "foreground"); // driving the active tab (opt-in)
+      const note = pick.pinned ? "pinned" : pick.hidden ? "auto-hidden" : "auto";
+      return sendRole(t.id, "rotation", note);
+    }
+    // Rotator on but nothing safe to drive: warn on the user's focused tab so it is actionable.
+    if (id == null && t.id === cfg.slackerFocusedTabId) {
+      return sendRole(t.id, "main", pick.reason || "no-rotation-tab");
+    }
+    sendRole(t.id, "main");
+  });
+  return id;
 }
 
 // Tell a tab to stop its rotation loop (no-op if it has no rotator / loop). Swallow lastError for
@@ -480,21 +539,25 @@ chrome.alarms.onAlarm.addListener((alarm) => {
       ws.send(JSON.stringify({ type: P.QUERY_STATS })); // refresh metrics for the bar (#69)
       ws.send(JSON.stringify({ type: P.QUERY_QUEUED })); // refresh approval queue + badge (#89)
     } catch {}
+  designateScraperTab(); // keep the scraper-tab designation + role labels current
   rotateTick(); // fire-and-forget; no-op unless the rotator is enabled
 });
 
 // Track the user's focused tab so the rotator never drives it (#47). Event-based, because the
 // active+lastFocusedWindow query is unreliable when a non-browser window (DevTools) holds focus.
-// The rotator navigates the background tab WITHOUT activating it, so these never record it.
+// The rotator navigates the background tab WITHOUT activating it, so these never record it. A focus
+// change can move the auto-picked scraper tab (it excludes the focused tab), so re-designate.
 chrome.tabs.onActivated.addListener((info) => {
-  chrome.storage.local.set({ slackerFocusedTabId: info.tabId });
+  chrome.storage.local.set({ slackerFocusedTabId: info.tabId }, designateScraperTab);
 });
 chrome.windows.onFocusChanged.addListener((winId) => {
   if (winId < 0) return; // all windows lost focus
   chrome.tabs.query({ active: true, windowId: winId }, (t) => {
-    if (t && t[0]) chrome.storage.local.set({ slackerFocusedTabId: t[0].id });
+    if (t && t[0]) chrome.storage.local.set({ slackerFocusedTabId: t[0].id }, designateScraperTab);
   });
 });
+// A closed tab may be the scraper tab — re-designate so a remaining tab takes over.
+chrome.tabs.onRemoved.addListener(() => designateScraperTab());
 
 // Load persisted rules + write policy then connect on startup/install.
 chrome.storage.local.get(["slackerRules", "slackerWriteConfig"], (r) => {

@@ -7,6 +7,10 @@
   const S = globalThis.SLACKER_SELECTORS;
   const T = globalThis.SlackerThread;
 
+  // Passive scraping runs in EVERY tab: we capture whatever the user manually views, including
+  // their main tab (#tab-roles). What is confined to a designated background tab is *automatic
+  // navigation* (the rotator) — handled in the service worker — not this passive capture.
+
   // Per-tab dedupe: key = `${channel_id}:${ts}` (and reaction signature) -> true.
   const seenMessages = new Set();
   const seenReactions = new Set();

@@ -24,6 +24,7 @@
     ".pill{display:inline-flex;align-items:center;font-size:10px;font-weight:700;letter-spacing:.03em;" +
     "padding:1px 6px;border-radius:4px;background:#ecb22e;color:#1d1c1d;flex:none;}" +
     ".pill.rot{background:#2bac76;}" +
+    ".pill.norole{background:#e01e5a;color:#fff;}" +
     ".txt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.92;}" +
     ".ico{pointer-events:auto;flex:none;cursor:pointer;opacity:.7;font-size:15px;line-height:1;" +
     "padding:2px 6px;border-radius:5px;}" +
@@ -182,12 +183,36 @@
 
     // Running-state shows as pills (#75) so the activity line stays a clean metrics/status string.
     pillsEl.innerHTML = "";
-    const addPill = (cls, label) => {
+    const addPill = (cls, label, title) => {
       const e = document.createElement("span");
       e.className = "pill" + (cls ? " " + cls : "");
       e.textContent = label;
+      if (title) e.title = title;
       pillsEl.appendChild(e);
     };
+    // This tab's role (#tab-roles). Passive scraping happens in every tab; the pill is about
+    // *automatic navigation* (the rotator) so it is obvious which tab gets driven and which one is
+    // left alone for you to use. No pill when the rotator is off (rotator-off note) — nothing is
+    // being auto-navigated.
+    if (tabRole === "rotation") {
+      addPill("rot", "ROTATION TAB", "Slacker auto-cycles channels in this background tab — leave it open");
+    } else if (tabRole === "rotation-fg") {
+      addPill(
+        "norole",
+        "ROTATING THIS TAB",
+        "No other tab available, so Slacker is navigating the tab you are using. Open a 2nd Slack tab (ideally in another window) or pin one to move rotation off your view."
+      );
+    } else if (
+      tabRole === "main" &&
+      (tabNote === "only-focused-tab" || tabNote === "no-slack-tab" ||
+        tabNote === "pinned-tab-closed" || tabNote === "no-rotation-tab")
+    ) {
+      addPill(
+        "norole",
+        "NO ROTATION TAB",
+        "Rotator is on but has no background tab to drive. Open a 2nd Slack tab, pin one, or enable active-tab rotation in the popup. (Passive scraping of what you view still works.)"
+      );
+    }
     if (b && b.running) addPill("", "BACKFILL" + (b.scrolls ? " " + b.scrolls : ""));
     if (s.slackerRotatorEnabled && r && r.phase && r.phase !== "done") addPill("rot", "ROTATING");
 
@@ -221,6 +246,24 @@
     "slackerPillMinimized",
     "slackerPanelOpen",
   ];
+  // Tab role (#tab-roles) arrives as a pushed message, not via storage (it is per-tab; storage is
+  // global). Cache it and re-render the bar so the role pill updates live as focus/tabs change.
+  let tabRole = null;
+  let tabNote = null;
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg && msg.cmd === "tabRole") {
+      tabRole = msg.role;
+      tabNote = msg.note || null;
+      chrome.storage.local.get(KEYS, render);
+    }
+  });
+  // Ask the SW which role this tab has now, so the pill is correct before the next focus change.
+  try {
+    chrome.runtime.sendMessage({ cmd: "requestTabRole" }, () => void chrome.runtime.lastError);
+  } catch (e) {
+    /* SW asleep; keepalive will push the role within ~25s */
+  }
+
   chrome.storage.local.get(KEYS, render);
   chrome.storage.onChanged.addListener((changes, area) => {
     if (area === "local" && KEYS.some((k) => k in changes)) {

@@ -576,6 +576,8 @@ chrome.runtime.sendMessage({ cmd: "queryQueued" });
 const rEnabled = document.getElementById("r-enabled");
 const rWatchlist = document.getElementById("r-watchlist");
 const rDwell = document.getElementById("r-dwell");
+const rFg = document.getElementById("r-fg");
+const rFgWarn = document.getElementById("r-fg-warn");
 const rStatus = document.getElementById("r-status");
 const rWarn = document.getElementById("r-warn");
 const rCount = document.getElementById("r-count");
@@ -600,6 +602,15 @@ function renderRotatorInfo() {
     n && dwell
       ? `cycles ${n} ${n === 1 ? "channel" : "channels"} every ~${n * dwell}s · ~${Math.round(3600 / dwell)}/hr`
       : "";
+  // Foreground-fallback consequence text: amber/ACTIVE only when the option is on.
+  if (rFg.checked) {
+    rFgWarn.className = "warn warn-amber";
+    rFgWarn.textContent =
+      "⚠ Slacker will navigate the tab you are using when no other Slack tab is open — channels switch under you and get marked read. Open a 2nd tab to avoid this.";
+  } else {
+    rFgWarn.className = "muted";
+    rFgWarn.textContent = "Off: rotation pauses when only your active tab is open (it is never hijacked).";
+  }
 }
 
 function parseWatchlist(text) {
@@ -617,6 +628,7 @@ function pushRotatorConfig() {
       slackerRotatorEnabled: rEnabled.checked,
       slackerWatchlist: parseWatchlist(rWatchlist.value),
       slackerRotatorDwellMs: (parseInt(rDwell.value, 10) || 8) * 1000,
+      slackerRotatorAllowForeground: rFg.checked,
     },
     // Nudge the service worker to reconcile now so enable/disable/config changes take effect
     // immediately instead of on the next ~25s keepalive tick.
@@ -624,7 +636,7 @@ function pushRotatorConfig() {
   );
 }
 
-[rEnabled, rWatchlist, rDwell].forEach((el) => {
+[rEnabled, rWatchlist, rDwell, rFg].forEach((el) => {
   el.addEventListener("change", () => {
     pushRotatorConfig();
     renderRotatorInfo();
@@ -633,11 +645,12 @@ function pushRotatorConfig() {
 });
 
 chrome.storage.local.get(
-  ["slackerRotatorEnabled", "slackerWatchlist", "slackerRotatorDwellMs"],
+  ["slackerRotatorEnabled", "slackerWatchlist", "slackerRotatorDwellMs", "slackerRotatorAllowForeground"],
   (r) => {
     rEnabled.checked = !!r.slackerRotatorEnabled;
     rWatchlist.value = (r.slackerWatchlist || []).map((s) => s.channel_id).join("\n");
     rDwell.value = (r.slackerRotatorDwellMs || 8000) / 1000;
+    rFg.checked = !!r.slackerRotatorAllowForeground;
     renderRotatorInfo();
   }
 );
