@@ -8,8 +8,10 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 - This overrides the global instruction to append `Co-Authored-By` to commits.
 
 ## Commits
-- Do NOT run `git commit` yourself. When work is done, provide a copy/paste **commitizen-style**
-  commit message in a code block for the user to edit and commit manually.
+- Claude may stage and commit directly. Use GPG-signed commits (`git commit -S`) and verify the
+  signature succeeded (`git log --show-signature -1`); if signing fails or no key is configured, do
+  not commit — provide a copy/paste **commitizen-style** message instead and let the user commit.
+- Use **commitizen-style** subjects.
 - Include the new version in the subject (e.g. `(v0.2.0)`) and reference the relevant issues
   (`Closes #N`) in the body.
 - NEVER put a double-quote character (`"`) anywhere in the recommended commit message — not in the
