@@ -36,6 +36,8 @@ The designated tab id is stored as `slackerScraperTabId`; on-demand scrapes/writ
 The bottom status bar (`content/statuspill.js`) shows a role pill only when the rotator is on:
 
 - **ROTATION TAB** (green) — the background tab being auto-cycled; leave it open.
+- **PRIMARY TAB** (slate) — the rotator is driving a background tab elsewhere, so this tab is yours
+  and is left alone. Labeled positively so absence-of-pill is never mistaken for an unknown role.
 - **ROTATING THIS TAB** (red) — foreground fallback is driving the tab you are using.
 - **NO ROTATION TAB** (red) — rotator is on but has no tab to drive; open a 2nd Slack tab, pin one,
   or enable the foreground fallback. (Passive scraping of what you view still works.)

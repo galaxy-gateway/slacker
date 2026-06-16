@@ -25,6 +25,7 @@
     "padding:1px 6px;border-radius:4px;background:#ecb22e;color:#1d1c1d;flex:none;}" +
     ".pill.rot{background:#2bac76;}" +
     ".pill.norole{background:#e01e5a;color:#fff;}" +
+    ".pill.primary{background:#4a5568;color:#fff;}" +
     ".txt{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;opacity:.92;}" +
     ".ico{pointer-events:auto;flex:none;cursor:pointer;opacity:.7;font-size:15px;line-height:1;" +
     "padding:2px 6px;border-radius:5px;}" +
@@ -211,6 +212,14 @@
         "norole",
         "NO ROTATION TAB",
         "Rotator is on but has no background tab to drive. Open a 2nd Slack tab, pin one, or enable active-tab rotation in the popup. (Passive scraping of what you view still works.)"
+      );
+    } else if (tabRole === "main" && tabNote === "rotation-tab-exists") {
+      // Rotator is driving a background tab elsewhere; this tab is yours and is left alone. Label it
+      // positively so absence-of-pill is never mistaken for an unknown role.
+      addPill(
+        "primary",
+        "PRIMARY TAB",
+        "Slacker auto-navigates a background rotation tab, not this one — safe to use."
       );
     }
     if (b && b.running) addPill("", "BACKFILL" + (b.scrolls ? " " + b.scrolls : ""));

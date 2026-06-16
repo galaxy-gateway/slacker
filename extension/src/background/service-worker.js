@@ -503,6 +503,12 @@ async function designateScraperTab() {
     if (id == null && t.id === cfg.slackerFocusedTabId) {
       return sendRole(t.id, "main", pick.reason || "no-rotation-tab");
     }
+    // Rotator on and driving a background tab elsewhere: this is a primary tab the rotator leaves
+    // alone. Positively label it so the user knows it is safe to use (absence of a pill is
+    // ambiguous). Distinct from the id==null no-drive case above.
+    if (id != null) {
+      return sendRole(t.id, "main", "rotation-tab-exists");
+    }
     sendRole(t.id, "main");
   });
   return id;
