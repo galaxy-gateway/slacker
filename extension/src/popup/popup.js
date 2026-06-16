@@ -202,12 +202,17 @@ function renderHealth(res, metrics) {
   setDot(hDaemonDot, connected ? "is-on" : "is-off");
 
   // Last-ingest recency: green <60s, amber <5m (possible SW sleep), red >5m while connected.
+  // Guard against an implausible epoch (0, a tiny value, or a future time): older DBs can hold rows
+  // with a bogus ingested_at, which would otherwise render as nonsense like "494895h ago". Treat
+  // anything before 2020 or in the future as unknown; a real ingest refreshes MAX(ingested_at).
+  const EPOCH_FLOOR = 1577836800; // 2020-01-01 UTC
+  const nowSec = Math.floor(Date.now() / 1000);
   const ts = m.last_ingest_ts || 0;
-  if (!ts) {
+  if (!ts || ts < EPOCH_FLOOR || ts > nowSec + 86400) {
     hIngest.textContent = "—";
     setDot(hIngestDot, "");
   } else {
-    const sec = Math.max(0, Math.round(Date.now() / 1000 - ts));
+    const sec = Math.max(0, nowSec - ts);
     hIngest.textContent = `${ago(sec)} (${fmtN(msgs)} msgs)`;
     setDot(hIngestDot, !connected ? "" : sec < 60 ? "is-on" : sec < 300 ? "is-warn" : "is-off");
   }

@@ -1445,12 +1445,15 @@ async fn handle_conn(stream: TcpStream, state: Arc<State>) -> Result<()> {
                         tracing::info!(workspace = %h.workspace, protocol = h.protocol_version, "extension authenticated");
                         break;
                     }
-                    tracing::warn!("ws auth failed: bad/missing token — closing");
+                    // Expected when no/stale token is configured; the client retries on a loop, so
+                    // logging at WARN floods startup. Keep it at debug — an unauthed client is not a
+                    // daemon fault.
+                    tracing::debug!("ws auth failed: bad/missing token — closing");
                     let _ = write.send(close("auth: invalid token")).await;
                     return Ok(());
                 }
                 Ok(_) => {
-                    tracing::warn!("ws auth failed: first frame was not a hello — closing");
+                    tracing::debug!("ws auth failed: first frame was not a hello — closing");
                     let _ = write.send(close("auth: hello required")).await;
                     return Ok(());
                 }
