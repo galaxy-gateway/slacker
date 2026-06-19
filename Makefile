@@ -1,5 +1,6 @@
 # Slacker — project task runner.
-# `make` or `make help` lists targets. Each `## ...` comment is the docstring shown by help.
+# `make` or `make help` lists targets, grouped by the `# ==== Category ====` headers below.
+# Each `## ...` comment is the docstring shown by help.
 
 # ---- config (override on the CLI, e.g. `make run WS_ADDR=127.0.0.1:9000`) ----
 SERVER       := server
@@ -12,6 +13,7 @@ DAEMON_BIN   := $(abspath $(SERVER)/target/release/slacker-daemon)
 DAEMON_REL   := $(SERVER)/target/release/slacker-daemon
 DAEMON_DBG   := $(SERVER)/target/debug/slacker-daemon
 PREFIX       ?= $(HOME)/.local/bin
+SCOPE        ?= user
 VERSION      := $(shell grep -m1 '^version' $(SERVER)/Cargo.toml | cut -d'"' -f2)
 
 export RUST_LOG
@@ -20,17 +22,25 @@ export SLACKER_WS_ADDR = $(WS_ADDR)
 
 .DEFAULT_GOAL := help
 
-# ---- help ----
+# ==== Meta ====
 .PHONY: help
-help: ## Show this help
+help: ## Show this help, grouped by category
 	@echo "Slacker v$(VERSION) — targets:"
-	@grep -E '^[a-zA-Z0-9_-]+:.*?## .*$$' $(MAKEFILE_LIST) \
-		| sort \
-		| awk 'BEGIN{FS=":.*?## "}{printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
+	@awk 'BEGIN{FS=":.*?## "} \
+		/^# ==== .* ====/ { cat=$$0; sub(/^# ==== /,"",cat); sub(/ ====.*/,"",cat); \
+			order[++n]=cat; next } \
+		/^[a-zA-Z0-9_-]+:.*## / { \
+			items[cat]=items[cat] sprintf("  \033[36m%-18s\033[0m %s\n", $$1, $$2) } \
+		END { for(i=1;i<=n;i++){ c=order[i]; if(items[c]!=""){ \
+			printf "\n\033[1m%s\033[0m\n", c; printf "%s", items[c] } } }' $(MAKEFILE_LIST)
 	@echo ""
 	@echo "Config: DB=$(DB)  WS_ADDR=$(WS_ADDR)"
 
-# ---- build ----
+.PHONY: version
+version: ## Print the project version
+	@echo $(VERSION)
+
+# ==== Build ====
 .PHONY: build
 build: ## Build the server (debug)
 	cd $(SERVER) && cargo build
@@ -39,7 +49,12 @@ build: ## Build the server (debug)
 release: ## Build the server (release, optimized)
 	cd $(SERVER) && cargo build --release
 
-# ---- run ----
+.PHONY: clean
+clean: ## Remove build artifacts and dist/
+	cd $(SERVER) && cargo clean
+	rm -rf dist
+
+# ==== Run ====
 .PHONY: run
 run: build ## Run the daemon (debug) in the foreground
 	./$(DAEMON_DBG)
@@ -60,7 +75,7 @@ serve-debug: release ## Run the daemon (release) with frame tracing (logs every 
 mcp: build ## Run the stdio MCP server (for manual JSON-RPC testing)
 	./$(SERVER)/target/debug/slacker-mcp
 
-# ---- quality ----
+# ==== Quality & tests ====
 .PHONY: fmt
 fmt: ## Format Rust code
 	cd $(SERVER) && cargo fmt
@@ -73,7 +88,6 @@ lint: ## Run clippy with warnings denied
 check: ## Type-check without producing binaries
 	cd $(SERVER) && cargo check
 
-# ---- tests ----
 .PHONY: test
 test: ## Run cargo unit/integration tests
 	cd $(SERVER) && cargo test
@@ -82,49 +96,7 @@ test: ## Run cargo unit/integration tests
 smoke: build ## End-to-end smoke test (daemon ingest + alert + MCP read) on a temp DB
 	@./scripts/smoke.sh
 
-# ---- database ----
-.PHONY: db-path
-db-path: ## Print the SQLite database path
-	@echo $(DB)
-
-.PHONY: db-stats
-db-stats: ## Show row counts and key stats in the database
-	@sqlite3 "$(DB)" \
-		"select 'channels', count(*) from channels; \
-		 select 'messages', count(*) from messages; \
-		 select 'messages (empty text)', count(*) from messages where text = ''; \
-		 select 'reactions', count(*) from reactions; \
-		 select 'threads', count(*) from threads; \
-		 select 'threads (subscribed)', count(*) from threads where subscribed = 1; \
-		 select 'alert_rules', count(*) from alert_rules; \
-		 select 'alert_rules (enabled)', count(*) from alert_rules where enabled = 1; \
-		 select 'alerts', count(*) from alerts; \
-		 select 'alerts (unacked)', count(*) from alerts where acknowledged = 0; \
-		 select 'outbound_actions', count(*) from outbound_actions; \
-		 select 'outbound ' || status, count(*) from outbound_actions group by status; \
-		 select 'oldest msg', coalesce(datetime(min(ingested_at), 'unixepoch'), '-') from messages; \
-		 select 'newest msg', coalesce(datetime(max(ingested_at), 'unixepoch'), '-') from messages;" \
-		2>/dev/null || echo "no db yet at $(DB)"
-
-.PHONY: db-reset
-db-reset: ## Delete the database (and WAL/SHM sidecars)
-	rm -f "$(DB)" "$(DB)-wal" "$(DB)-shm" && echo "removed $(DB)"
-
-TOKEN := $(dir $(DB))token
-.PHONY: token
-token: ## Print the daemon auth token (paste into the extension popup); start the daemon once to mint it
-	@if [ -f "$(TOKEN)" ]; then cat "$(TOKEN)"; echo; else \
-		echo "no token yet at $(TOKEN) — start the daemon once (make serve) to mint it" >&2; exit 1; fi
-
-# ---- agent registration ----
-SCOPE ?= user
-.PHONY: mcp-register
-mcp-register: release ## Register MCP with Claude Code and/or opencode (SCOPE=user|project)
-	@./scripts/mcp-register.sh $(SCOPE) $(MCP_BIN)
-	@echo "tip: SLACKER_AGENT_NAME=<name> make mcp-register  # audit attribution (#88)"
-	@echo "tip: make mcp-register SCOPE=project  # register for this project only"
-
-# ---- install ----
+# ==== Install & service ====
 .PHONY: install
 install: release ## Install slacker-daemon and slacker-mcp into PREFIX (default ~/.local/bin)
 	@mkdir -p "$(PREFIX)"
@@ -139,7 +111,6 @@ uninstall: ## Remove installed binaries from PREFIX (default ~/.local/bin)
 	rm -f "$(PREFIX)/slacker-daemon" "$(PREFIX)/slacker-mcp"
 	@echo "removed slacker-daemon and slacker-mcp from $(PREFIX)"
 
-# ---- service (macOS launchd) ----
 LAUNCHD_LABEL := com.slacker.daemon
 LAUNCHD_PLIST := $(HOME)/Library/LaunchAgents/$(LAUNCHD_LABEL).plist
 LOG_DIR       := $(HOME)/Library/Logs
@@ -178,19 +149,50 @@ uninstall-service: ## Unload + remove the launchd agent (macOS)
 	@rm -f "$(LAUNCHD_PLIST)"
 	@echo "removed launchd agent $(LAUNCHD_LABEL)"
 
-# ---- packaging ----
+# ==== Agent (MCP) ====
+.PHONY: mcp-register
+mcp-register: release ## Register MCP with Claude Code and/or opencode (SCOPE=user|project)
+	@./scripts/mcp-register.sh $(SCOPE) $(MCP_BIN)
+	@echo "tip: SLACKER_AGENT_NAME=<name> make mcp-register  # audit attribution (#88)"
+	@echo "tip: make mcp-register SCOPE=project  # register for this project only"
+
+# ==== Database ====
+.PHONY: db-path
+db-path: ## Print the SQLite database path
+	@echo $(DB)
+
+.PHONY: db-stats
+db-stats: ## Show row counts and key stats in the database
+	@sqlite3 "$(DB)" \
+		"select 'channels', count(*) from channels; \
+		 select 'messages', count(*) from messages; \
+		 select 'messages (empty text)', count(*) from messages where text = ''; \
+		 select 'reactions', count(*) from reactions; \
+		 select 'threads', count(*) from threads; \
+		 select 'threads (subscribed)', count(*) from threads where subscribed = 1; \
+		 select 'alert_rules', count(*) from alert_rules; \
+		 select 'alert_rules (enabled)', count(*) from alert_rules where enabled = 1; \
+		 select 'alerts', count(*) from alerts; \
+		 select 'alerts (unacked)', count(*) from alerts where acknowledged = 0; \
+		 select 'outbound_actions', count(*) from outbound_actions; \
+		 select 'outbound ' || status, count(*) from outbound_actions group by status; \
+		 select 'oldest msg', coalesce(datetime(min(ingested_at), 'unixepoch'), '-') from messages; \
+		 select 'newest msg', coalesce(datetime(max(ingested_at), 'unixepoch'), '-') from messages;" \
+		2>/dev/null || echo "no db yet at $(DB)"
+
+.PHONY: db-reset
+db-reset: ## Delete the database (and WAL/SHM sidecars)
+	rm -f "$(DB)" "$(DB)-wal" "$(DB)-shm" && echo "removed $(DB)"
+
+TOKEN := $(dir $(DB))token
+.PHONY: token
+token: ## Print the daemon auth token (paste into the extension popup); start the daemon once to mint it
+	@if [ -f "$(TOKEN)" ]; then cat "$(TOKEN)"; echo; else \
+		echo "no token yet at $(TOKEN) — start the daemon once (make serve) to mint it" >&2; exit 1; fi
+
+# ==== Packaging ====
 .PHONY: package
 package: ## Zip the extension for distribution into dist/
 	@mkdir -p dist
 	cd $(EXT) && zip -r -q ../dist/slacker-extension-v$(VERSION).zip . -x '*.DS_Store'
 	@echo "wrote dist/slacker-extension-v$(VERSION).zip"
-
-# ---- housekeeping ----
-.PHONY: clean
-clean: ## Remove build artifacts and dist/
-	cd $(SERVER) && cargo clean
-	rm -rf dist
-
-.PHONY: version
-version: ## Print the project version
-	@echo $(VERSION)

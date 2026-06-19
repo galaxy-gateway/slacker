@@ -41,6 +41,32 @@ Test the MCP server by hand (stdout is the JSON-RPC channel; logs go to stderr):
 printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | server/target/debug/slacker-mcp
 ```
 
+## First-time setup (fresh clone)
+
+Onboarding a new developer? Walk them through this. The full prose version is `docs/setup.md`;
+this is the short path. Every step is a `make` target — run from the repo root.
+
+**Prerequisites:** Rust stable toolchain (`cargo`), Google Chrome/Chromium with Developer mode, and
+an MCP-capable agent client (Claude Code, Claude Desktop). Verify with `cargo --version`.
+
+```bash
+git clone https://github.com/galaxy-gateway/slacker.git && cd slacker
+make smoke          # 1. sanity-check the server half end-to-end (no Chrome needed) -> prints PASS
+make release        # 2. build optimized slacker-daemon + slacker-mcp
+make serve          # 3. run the daemon in the foreground (keep it running; mints the auth token)
+make token          # 4. print the daemon auth token (paste into the extension popup Status tab)
+make mcp-register   # 5. register slacker-mcp with Claude Code / opencode (SCOPE=user|project)
+```
+
+Then load the extension: `chrome://extensions` → Developer mode → **Load unpacked** → `extension/`.
+Open `app.slack.com`; the daemon fills the DB as you browse. Confirm with `make db-stats`.
+
+To keep the daemon always-on instead of `make serve` in a terminal: `make install-service` installs
+the binaries and loads a launchd agent that runs it at login (macOS). `make uninstall-service` to
+remove. The DB lives at `~/.local/share/slacker/slacker.db` (`make db-path`); reset with
+`make db-reset`. Common breakage (DOM selectors, dead service worker) is in
+`docs/troubleshooting.md`.
+
 ## Architecture
 
 Pipeline: **Slack web DOM → Chrome extension → WebSocket → Rust daemon → SQLite → stdio MCP → agent.**

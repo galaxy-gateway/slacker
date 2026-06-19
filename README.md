@@ -30,9 +30,14 @@ socket must stay up — they share one SQLite file (WAL mode).
 
 ## Quick start
 
+**Prerequisites:** Rust stable toolchain (`cargo`), Google Chrome/Chromium with Developer mode, and
+an MCP-capable agent client (Claude Code, Claude Desktop).
+
 A self-documenting `Makefile` drives the project — run `make` to list targets:
 
 ```bash
+git clone https://github.com/galaxy-gateway/slacker.git && cd slacker
+make smoke          # sanity-check the server end-to-end (no Chrome needed)
 make release        # build the server (optimized)
 make install        # copy binaries onto PATH (PREFIX=~/.local/bin)
 make serve          # run the daemon (keep it running)
