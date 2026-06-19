@@ -2,7 +2,10 @@
 // Slack page the extension runs on (focused or background), so what Slacker is doing is always
 // visible without the popup — connection + current activity + selector-health. Rendered in a Shadow
 // DOM so Slack's CSS can't touch it, and it only READS chrome.storage — it never touches Slack's
-// DOM. Click ▾ to minimize to a small corner handle; the choice persists across pages.
+// DOM. The bar is the header of a bottom-anchored dock: the controls panel docks directly BELOW it
+// and expands the dock upward, pushing Slack's content up (never overlaying). The expand chevron is
+// a single icon that rotates 180deg between collapsed/open. Click the dash to minimize the bar to a
+// small corner handle; the choice persists across pages.
 
 (function () {
   if (window.__slackerPill) return; // guard against double injection
@@ -13,7 +16,12 @@
   const root = host.attachShadow({ mode: "open" });
   root.innerHTML =
     "<style>" +
-    ".bar{pointer-events:auto;box-sizing:border-box;position:fixed;left:0;right:0;bottom:0;z-index:2;" +
+    // The dock is a single bottom-anchored flex column: bar (header) on top, panel (body) below it.
+    // Anchored at bottom:0, so growing the panel grows the column upward and pushes Slack's content
+    // up via the reserve style. pointer-events:none lets clicks fall through the column's gaps.
+    ".dock{pointer-events:none;position:fixed;left:0;right:0;bottom:0;z-index:2;" +
+    "display:flex;flex-direction:column;}" +
+    ".bar{pointer-events:auto;box-sizing:border-box;flex:none;" +
     "font:12px/1.4 -apple-system,BlinkMacSystemFont,system-ui,sans-serif;background:#1d1c1d;" +
     "color:#fff;padding:5px 14px;display:flex;align-items:center;gap:10px;" +
     "box-shadow:0 -1px 6px rgba(0,0,0,.3);}" +
@@ -30,26 +38,39 @@
     ".ico{pointer-events:auto;flex:none;cursor:pointer;opacity:.7;font-size:15px;line-height:1;" +
     "padding:2px 6px;border-radius:5px;}" +
     ".ico:hover{opacity:1;background:rgba(255,255,255,.12);}" +
+    // Single chevron that rotates: collapsed points down (panel hidden below), open points up.
+    // Drawn as a centered SVG so it stays visually centered in BOTH states — a glyph would shift
+    // because its vertical metrics are asymmetric and flip under rotation.
+    ".chev{display:inline-flex;align-items:center;justify-content:center;" +
+    "transition:transform .2s ease;transform-origin:50% 50%;}" +
+    ".chev svg{display:block;}" +
+    ".chev.open{transform:rotate(180deg);}" +
     ".warnbadge{pointer-events:auto;flex:none;cursor:pointer;color:#ecb22e;font-size:11px;font-weight:600;" +
     "line-height:1;padding:2px 6px;border-radius:5px;}" +
     ".warnbadge:hover{background:rgba(236,178,46,.16);}" +
     ".handle{pointer-events:auto;position:fixed;right:10px;bottom:10px;width:24px;height:24px;" +
     "border-radius:50%;background:#1d1c1d;box-shadow:0 1px 4px rgba(0,0,0,.4);cursor:pointer;" +
     "display:flex;align-items:center;justify-content:center;}" +
-    ".panel{pointer-events:auto;position:fixed;left:0;right:0;bottom:0;height:0;z-index:1;" +
+    ".panel{pointer-events:auto;flex:none;height:0;" +
     "box-sizing:border-box;background:#1d1c1d;border-top:1px solid #3a3a3a;overflow:hidden;" +
-    "transition:height .2s ease;box-shadow:0 -2px 12px rgba(0,0,0,.35);}" +
-    ".panel iframe{width:100%;height:100%;border:0;display:block;}" +
+    "transition:height .2s ease;}" +
+    // Dark bg + color-scheme on the iframe element so it never flashes white before popup.html's
+    // CSS paints (the panel animates open over this, so an unpainted iframe stays dark, not white).
+    ".panel iframe{width:100%;height:100%;border:0;display:block;background:#1d1c1d;color-scheme:dark;}" +
     ".hidden{display:none;}" +
     "</style>" +
-    '<div class="panel" id="panel"></div>' +
+    '<div class="dock" id="dock">' +
     '<div class="bar" id="bar">' +
     '<span class="dot" id="d"></span><span class="name">Slacker</span>' +
     '<span class="pills" id="p"></span>' +
     '<span class="txt" id="t"></span>' +
     '<span class="warnbadge hidden" id="w" title="UI selector warnings — open Status tab"></span>' +
-    '<span class="ico" id="g" title="expand controls">⌃</span>' +
+    '<span class="ico chev" id="g" title="expand controls">' +
+    '<svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true">' +
+    '<path d="M2.5 4.5 L6 8 L9.5 4.5" fill="none" stroke="currentColor" stroke-width="1.6" ' +
+    'stroke-linecap="round" stroke-linejoin="round"/></svg></span>' +
     '<span class="ico" id="x" title="hide bar">—</span></div>' +
+    '<div class="panel" id="panel"></div></div>' +
     '<div class="handle hidden" id="h" title="Slacker"><span class="dot" id="d2"></span></div>';
   (document.body || document.documentElement).appendChild(host);
 
@@ -81,7 +102,9 @@
     panelOpen = open;
     if (open && !panel.firstChild) {
       const frame = document.createElement("iframe");
-      frame.src = chrome.runtime.getURL("src/popup/popup.html");
+      // ?embed=1 tells popup.js it is the in-page panel, not the browser-action popup, so it hides
+      // the Slacker header + connection pill (redundant with the status bar hosting it).
+      frame.src = chrome.runtime.getURL("src/popup/popup.html") + "?embed=1";
       panel.appendChild(frame);
     }
     layout();
@@ -106,19 +129,16 @@
       : "";
   }
 
-  // Reserve bar + (open) panel height so both expand UPWARD — Slack shrinks instead of being
-  // overlaid. The panel sits directly above the bar and takes ~46% of the viewport.
+  // Size the panel and reserve the full dock height (bar header + panel body) so the whole stack
+  // pushes Slack's content UP instead of overlaying it. The dock grows upward from bottom:0.
   function layout() {
     const barH = minimized ? 0 : Math.ceil(bar.getBoundingClientRect().height) || 26;
     // Never show the panel while the bar is hidden (no toggle would be reachable). Cap at 300px;
     // the embedded popup (iframe) scrolls internally when its content is taller.
     const panelH = panelOpen && !minimized ? Math.min(300, window.innerHeight - barH - 20) : 0;
-    // The panel sits behind the bar at bottom:0 and grows upward; pad its bottom by the bar height
-    // so the iframe content clears the bar. Reserve the larger of bar/panel (panel covers the bar).
     panel.style.height = panelH + "px";
-    panel.style.paddingBottom = barH + "px";
-    applyReserve(minimized ? 0 : panelOpen ? panelH : barH);
-    gBtn.textContent = panelOpen ? "⌄" : "⌃";
+    applyReserve(minimized ? 0 : barH + panelH);
+    gBtn.classList.toggle("open", panelOpen);
     gBtn.title = panelOpen ? "collapse controls" : "expand controls";
   }
 

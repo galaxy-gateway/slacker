@@ -2,6 +2,8 @@
 /* Dark theme so the popup reads as part of the dark bottom bar (#68). */
 body { width: auto; min-width: 600px; max-width: 860px; margin: 0; padding: 12px; background: #1d1c1d; color: #e6e6e6; }
 header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+/* In-page panel (?embed=1): the host status bar already shows name + connection, so drop the header. */
+body.embed header { display: none; }
 h1 { font-size: 16px; margin: 0; color: #fff; }
 h2 { font-size: 12px; text-transform: uppercase; color: #9b9b9b; margin: 0 0 6px; }
 h2 ~ h2 { margin-top: 16px; }

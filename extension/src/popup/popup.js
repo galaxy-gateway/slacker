@@ -1,5 +1,12 @@
 // Popup: show connection status and manage alert rules (persisted + pushed to the daemon).
 
+// Embedded mode (#68): when loaded as the in-page panel iframe (?embed=1), the host status bar
+// already shows the name + connection, so hide the redundant header. The browser-action popup has
+// no status bar, so it keeps the header.
+if (new URLSearchParams(location.search).has("embed")) {
+  document.body.classList.add("embed");
+}
+
 const statusEl = document.getElementById("status");
 const listEl = document.getElementById("rule-list");
 const form = document.getElementById("rule-form");
