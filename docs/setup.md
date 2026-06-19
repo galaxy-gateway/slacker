@@ -55,6 +55,8 @@ current `DB`, `WS_ADDR`, and `RUST_LOG` make values; override on the CLI to chan
 (e.g. `make install-service DB=/path/to.db`). Logs go to
 `~/Library/Logs/slacker-daemon.{out,err}.log`. Remove with `make uninstall-service`. Re-run
 `make install-service` after upgrading to point the agent at the new binary and reload it.
+Check the agent and daemon at any time with `make service-status` (plist presence, loaded/running
+state + PID, and whether the WS port is listening).
 
 ## 3. Load the extension
 

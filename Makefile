@@ -149,6 +149,22 @@ uninstall-service: ## Unload + remove the launchd agent (macOS)
 	@rm -f "$(LAUNCHD_PLIST)"
 	@echo "removed launchd agent $(LAUNCHD_LABEL)"
 
+.PHONY: service-status
+service-status: ## Show launchd agent + daemon status (macOS)
+	@if [ -f "$(LAUNCHD_PLIST)" ]; then echo "plist:   $(LAUNCHD_PLIST)"; \
+		else echo "plist:   not installed (run make install-service)"; fi
+	@info=$$(launchctl list "$(LAUNCHD_LABEL)" 2>/dev/null); \
+	if [ -n "$$info" ]; then \
+		pid=$$(echo "$$info" | awk -F'= ' '/\"PID\"/{gsub(/[^0-9]/,"",$$2);print $$2}'); \
+		exit=$$(echo "$$info" | awk -F'= ' '/LastExitStatus/{gsub(/[^0-9-]/,"",$$2);print $$2}'); \
+		if [ -n "$$pid" ]; then echo "loaded:  yes (running, pid $$pid)"; \
+			else echo "loaded:  yes (not running, last exit $$exit)"; fi; \
+	else echo "loaded:  no"; fi
+	@if nc -z $${SLACKER_WS_ADDR%%:*} $${SLACKER_WS_ADDR##*:} 2>/dev/null; then \
+		echo "ws:      listening on $(WS_ADDR)"; \
+		else echo "ws:      not listening on $(WS_ADDR)"; fi
+	@echo "logs:    $(LOG_DIR)/slacker-daemon.{out,err}.log"
+
 # ==== Agent (MCP) ====
 .PHONY: mcp-register
 mcp-register: release ## Register MCP with Claude Code and/or opencode (SCOPE=user|project)
