@@ -149,6 +149,15 @@ uninstall-service: ## Unload + remove the launchd agent (macOS)
 	@rm -f "$(LAUNCHD_PLIST)"
 	@echo "removed launchd agent $(LAUNCHD_LABEL)"
 
+.PHONY: service-restart
+service-restart: ## Restart the launchd daemon (macOS)
+	@if [ ! -f "$(LAUNCHD_PLIST)" ]; then \
+		echo "no launchd agent installed (run make install-service)" >&2; exit 1; fi
+	@launchctl kickstart -k "gui/$$(id -u)/$(LAUNCHD_LABEL)" 2>/dev/null \
+		|| { launchctl unload "$(LAUNCHD_PLIST)" 2>/dev/null || true; \
+		     launchctl load -w "$(LAUNCHD_PLIST)"; }
+	@echo "restarted $(LAUNCHD_LABEL)"
+
 .PHONY: service-status
 service-status: ## Show launchd agent + daemon status (macOS)
 	@if [ -f "$(LAUNCHD_PLIST)" ]; then echo "plist:   $(LAUNCHD_PLIST)"; \
