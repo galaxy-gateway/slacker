@@ -8,8 +8,10 @@ DB           ?= $(HOME)/.local/share/slacker/slacker.db
 WS_ADDR      ?= 127.0.0.1:8765
 RUST_LOG     ?= slacker=info
 MCP_BIN      := $(abspath $(SERVER)/target/release/slacker-mcp)
+DAEMON_BIN   := $(abspath $(SERVER)/target/release/slacker-daemon)
 DAEMON_REL   := $(SERVER)/target/release/slacker-daemon
 DAEMON_DBG   := $(SERVER)/target/debug/slacker-daemon
+PREFIX       ?= $(HOME)/.local/bin
 VERSION      := $(shell grep -m1 '^version' $(SERVER)/Cargo.toml | cut -d'"' -f2)
 
 export RUST_LOG
@@ -121,6 +123,21 @@ mcp-register: release ## Register the MCP server with Claude Code (`claude mcp a
 	@echo "registered slacker -> $(MCP_BIN)"
 	@echo "tip: set an agent name per registration for audit attribution (#88):"
 	@echo "  claude mcp add slacker --env SLACKER_AGENT_NAME=interactive -- $(MCP_BIN)"
+
+# ---- install ----
+.PHONY: install
+install: release ## Install slacker-daemon and slacker-mcp into PREFIX (default ~/.local/bin)
+	@mkdir -p "$(PREFIX)"
+	install -m 0755 "$(DAEMON_BIN)" "$(PREFIX)/slacker-daemon"
+	install -m 0755 "$(MCP_BIN)" "$(PREFIX)/slacker-mcp"
+	@echo "installed slacker-daemon and slacker-mcp -> $(PREFIX)"
+	@case ":$$PATH:" in *":$(PREFIX):"*) ;; *) \
+		echo "warning: $(PREFIX) is not on your PATH; add it to your shell profile" >&2 ;; esac
+
+.PHONY: uninstall
+uninstall: ## Remove installed binaries from PREFIX (default ~/.local/bin)
+	rm -f "$(PREFIX)/slacker-daemon" "$(PREFIX)/slacker-mcp"
+	@echo "removed slacker-daemon and slacker-mcp from $(PREFIX)"
 
 # ---- packaging ----
 .PHONY: package
