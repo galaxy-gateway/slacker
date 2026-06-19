@@ -33,20 +33,59 @@ socket must stay up — they share one SQLite file (WAL mode).
 **Prerequisites:** Rust stable toolchain (`cargo`), Google Chrome/Chromium with Developer mode, and
 an MCP-capable agent client (Claude Code, Claude Desktop).
 
-A self-documenting `Makefile` drives the project — run `make` to list targets:
+A self-documenting `Makefile` drives the project — run `make` (or `make help`) to list targets:
 
 ```bash
 git clone https://github.com/galaxy-gateway/slacker.git && cd slacker
-make smoke          # sanity-check the server end-to-end (no Chrome needed)
-make release        # build the server (optimized)
-make install        # copy binaries onto PATH (PREFIX=~/.local/bin)
-make serve          # run the daemon (keep it running)
-make smoke          # end-to-end ingest + alert + MCP test
-make mcp-register   # register MCP with Claude Code and/or opencode
+make smoke          # 1. sanity-check the server end-to-end (no Chrome needed) -> prints PASS
+make release        # 2. build optimized slacker-daemon + slacker-mcp
+make serve          # 3. run the daemon in the foreground (keep it running; mints the auth token)
+make token          # 4. print the daemon auth token (paste into the extension popup Status tab)
+make mcp-register   # 5. register slacker-mcp with Claude Code / opencode (SCOPE=user|project)
 make db-stats       # row counts in the SQLite DB
 ```
 
-Then load the extension: `chrome://extensions` → Developer mode → Load unpacked → `extension/`.
+### Load the extension (Chrome / Edge)
+
+The extension is unbundled MV3 — no build step, load the `extension/` directory directly. It works
+in any Chromium browser; Chrome and Edge differ only in the extensions URL.
+
+1. Open the extensions page:
+   - **Chrome / Chromium / Brave:** `chrome://extensions`
+   - **Edge:** `edge://extensions`
+2. Toggle **Developer mode** on (top-right in Chrome, left sidebar in Edge).
+3. Click **Load unpacked** and select the repo's `extension/` directory.
+4. Open `https://app.slack.com`. Click the Slacker toolbar icon — the popup opens.
+5. **Status** tab → paste the daemon token from `make token` into **Daemon token** → **Save token**.
+   The daemon refuses unauthenticated connections, so the popup stays disconnected until the token
+   is set. Once saved it should flip to **connected**.
+
+Now browse channels/threads in Slack and the daemon fills the DB (`make db-stats` to confirm). To
+backfill an open channel's older history, click **Backfill this channel** in the popup. Add alert
+rules under the popup's rules tab. After a Slack UI change breaks scraping, fixes live in
+`extension/src/content/selectors.js` — see [`docs/troubleshooting.md`](docs/troubleshooting.md).
+
+### Run the daemon always-on (macOS)
+
+Instead of `make serve` in a terminal, install a launchd agent that runs the daemon at login:
+
+```bash
+make install-service    # install binaries + load the launchd agent (runs at login)
+make service-status     # show launchd agent + daemon status
+make service-restart    # restart the daemon
+make uninstall-service  # unload + remove the agent
+```
+
+### Register the MCP server
+
+`make mcp-register` runs `claude mcp add slacker -- <release>/slacker-mcp`. Scope with
+`SCOPE=user` (all projects) or `SCOPE=project` (this repo only); covers Claude Code and opencode.
+Remove with `make mcp-unregister` (same `SCOPE=`). Sanity-check by hand — stdout is the JSON-RPC
+channel, logs go to stderr:
+
+```bash
+printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}' | server/target/release/slacker-mcp
+```
 
 Full walkthrough in [`docs/setup.md`](docs/setup.md).
 
