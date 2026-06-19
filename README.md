@@ -99,6 +99,7 @@ extension popup. Ask your agent to call any of the read-only MCP tools: `list_ch
 
 - [`docs/architecture.md`](docs/architecture.md) — data flow, lifecycle gotchas
 - [`docs/setup.md`](docs/setup.md) — build, install, register
+- [`docs/alerts.md`](docs/alerts.md) — how alert rules and mentions actually match (and what the UI hides)
 - [`docs/ws-protocol.md`](docs/ws-protocol.md) — extension ↔ daemon message schema
 - [`docs/querying.md`](docs/querying.md) — query the SQLite DB directly with the `sqlite3` CLI
 - [`docs/troubleshooting.md`](docs/troubleshooting.md) — common issues (DOM breakage, SW death)
