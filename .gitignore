@@ -7,6 +7,11 @@
 *.db-wal
 *.db-shm
 
+# Per-developer MCP client config (machine-specific absolute paths)
+# written by `make mcp-register SCOPE=project`
+/.mcp.json
+/opencode.json
+
 # OS / editor
 .DS_Store
 # Meta repository ignores
