@@ -1,6 +1,6 @@
 [package]
 name = "slacker"
-version = "0.66.1"
+version = "0.67.0"
 edition = "2021"
 description = "Local daemon + stdio MCP server for Slack data scraped by the Slacker Chrome extension."
 

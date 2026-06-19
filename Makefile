@@ -158,6 +158,13 @@ service-restart: ## Restart the launchd daemon (macOS)
 		     launchctl load -w "$(LAUNCHD_PLIST)"; }
 	@echo "restarted $(LAUNCHD_LABEL)"
 
+.PHONY: service-stop
+service-stop: ## Stop the launchd daemon without removing it (macOS)
+	@if [ ! -f "$(LAUNCHD_PLIST)" ]; then \
+		echo "no launchd agent installed (run make install-service)" >&2; exit 1; fi
+	@launchctl unload "$(LAUNCHD_PLIST)" 2>/dev/null || true
+	@echo "stopped $(LAUNCHD_LABEL) (run make service-restart to start again)"
+
 .PHONY: service-status
 service-status: ## Show launchd agent + daemon status (macOS)
 	@if [ -f "$(LAUNCHD_PLIST)" ]; then echo "plist:   $(LAUNCHD_PLIST)"; \
