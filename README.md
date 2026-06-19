@@ -34,9 +34,10 @@ A self-documenting `Makefile` drives the project — run `make` to list targets:
 
 ```bash
 make release        # build the server (optimized)
+make install        # copy binaries onto PATH (PREFIX=~/.local/bin)
 make serve          # run the daemon (keep it running)
 make smoke          # end-to-end ingest + alert + MCP test
-make mcp-register   # claude mcp add slacker -- .../slacker-mcp
+make mcp-register   # register MCP with Claude Code and/or opencode
 make db-stats       # row counts in the SQLite DB
 ```
 

@@ -117,12 +117,12 @@ token: ## Print the daemon auth token (paste into the extension popup); start th
 		echo "no token yet at $(TOKEN) — start the daemon once (make serve) to mint it" >&2; exit 1; fi
 
 # ---- agent registration ----
+SCOPE ?= user
 .PHONY: mcp-register
-mcp-register: release ## Register the MCP server with Claude Code (`claude mcp add`)
-	claude mcp add slacker -- $(MCP_BIN)
-	@echo "registered slacker -> $(MCP_BIN)"
-	@echo "tip: set an agent name per registration for audit attribution (#88):"
-	@echo "  claude mcp add slacker --env SLACKER_AGENT_NAME=interactive -- $(MCP_BIN)"
+mcp-register: release ## Register MCP with Claude Code and/or opencode (SCOPE=user|project)
+	@./scripts/mcp-register.sh $(SCOPE) $(MCP_BIN)
+	@echo "tip: SLACKER_AGENT_NAME=<name> make mcp-register  # audit attribution (#88)"
+	@echo "tip: make mcp-register SCOPE=project  # register for this project only"
 
 # ---- install ----
 .PHONY: install

@@ -85,19 +85,37 @@ desktop notification and is recorded in the `alerts` table.
 
 ## 5. Register the MCP server with your agent
 
-Claude Code:
+`make mcp-register` registers slacker with whichever supported clients are present —
+**Claude Code** and/or **opencode** — and skips any that are missing. It prefers a `slacker-mcp`
+already on your `PATH` (run `make install` first), and otherwise falls back to the release build.
 
 ```bash
-make mcp-register
-# raw: claude mcp add slacker -- /absolute/path/to/server/target/release/slacker-mcp
+make install          # optional: put slacker-mcp on PATH (PREFIX=~/.local/bin)
+make mcp-register             # global user config (default)
+make mcp-register SCOPE=project   # register for the current project only
+SLACKER_AGENT_NAME=interactive make mcp-register   # tag actions for audit (#88)
 ```
 
-Or add to your client's MCP config (stdio transport):
+Scope mapping:
+
+| `SCOPE`   | Claude Code            | opencode                                   |
+|-----------|------------------------|--------------------------------------------|
+| `user`    | `claude mcp add -s user` | `~/.config/opencode/opencode.json`       |
+| `project` | `claude mcp add -s project` (shared `.mcp.json`) | `./opencode.json`        |
+
+Re-running is idempotent (the prior entry is replaced). To register by hand instead:
+
+```bash
+# Claude Code (stdio)
+claude mcp add slacker -- /absolute/path/to/slacker-mcp
+```
+
+Or add to any client's MCP config (stdio transport):
 
 ```json
 {
   "mcpServers": {
-    "slacker": { "command": "/absolute/path/to/server/target/release/slacker-mcp" }
+    "slacker": { "command": "/absolute/path/to/slacker-mcp" }
   }
 }
 ```
