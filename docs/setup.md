@@ -48,6 +48,14 @@ Environment overrides:
 Run it under launchd/systemd/`tmux` so it stays up. (If you change `SLACKER_WS_ADDR`, also update
 `WS_URL` in `extension/src/shared/protocol.js`.)
 
+**Run at login (macOS).** `make install-service` installs the binaries (via `make install`),
+writes a launchd agent to `~/Library/LaunchAgents/com.slacker.daemon.plist`, and loads it so the
+daemon starts at login and restarts on crash (`RunAtLoad` + `KeepAlive`). The plist bakes in the
+current `DB`, `WS_ADDR`, and `RUST_LOG` make values; override on the CLI to change them
+(e.g. `make install-service DB=/path/to.db`). Logs go to
+`~/Library/Logs/slacker-daemon.{out,err}.log`. Remove with `make uninstall-service`. Re-run
+`make install-service` after upgrading to point the agent at the new binary and reload it.
+
 ## 3. Load the extension
 
 1. `chrome://extensions`

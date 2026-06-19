@@ -139,6 +139,45 @@ uninstall: ## Remove installed binaries from PREFIX (default ~/.local/bin)
 	rm -f "$(PREFIX)/slacker-daemon" "$(PREFIX)/slacker-mcp"
 	@echo "removed slacker-daemon and slacker-mcp from $(PREFIX)"
 
+# ---- service (macOS launchd) ----
+LAUNCHD_LABEL := com.slacker.daemon
+LAUNCHD_PLIST := $(HOME)/Library/LaunchAgents/$(LAUNCHD_LABEL).plist
+LOG_DIR       := $(HOME)/Library/Logs
+
+.PHONY: install-service
+install-service: install ## Install + load a launchd agent so the daemon runs at login (macOS)
+	@mkdir -p "$(dir $(LAUNCHD_PLIST))" "$(LOG_DIR)"
+	@printf '%s\n' \
+		'<?xml version="1.0" encoding="UTF-8"?>' \
+		'<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+		'<plist version="1.0">' \
+		'<dict>' \
+		'  <key>Label</key><string>$(LAUNCHD_LABEL)</string>' \
+		'  <key>ProgramArguments</key>' \
+		'  <array><string>$(PREFIX)/slacker-daemon</string></array>' \
+		'  <key>EnvironmentVariables</key>' \
+		'  <dict>' \
+		'    <key>SLACKER_DB</key><string>$(DB)</string>' \
+		'    <key>SLACKER_WS_ADDR</key><string>$(WS_ADDR)</string>' \
+		'    <key>RUST_LOG</key><string>$(RUST_LOG)</string>' \
+		'  </dict>' \
+		'  <key>RunAtLoad</key><true/>' \
+		'  <key>KeepAlive</key><true/>' \
+		'  <key>StandardOutPath</key><string>$(LOG_DIR)/slacker-daemon.out.log</string>' \
+		'  <key>StandardErrorPath</key><string>$(LOG_DIR)/slacker-daemon.err.log</string>' \
+		'</dict>' \
+		'</plist>' > "$(LAUNCHD_PLIST)"
+	@launchctl unload "$(LAUNCHD_PLIST)" 2>/dev/null || true
+	@launchctl load -w "$(LAUNCHD_PLIST)"
+	@echo "loaded $(LAUNCHD_LABEL) -> slacker-daemon runs at login"
+	@echo "logs: $(LOG_DIR)/slacker-daemon.{out,err}.log"
+
+.PHONY: uninstall-service
+uninstall-service: ## Unload + remove the launchd agent (macOS)
+	@launchctl unload "$(LAUNCHD_PLIST)" 2>/dev/null || true
+	@rm -f "$(LAUNCHD_PLIST)"
+	@echo "removed launchd agent $(LAUNCHD_LABEL)"
+
 # ---- packaging ----
 .PHONY: package
 package: ## Zip the extension for distribution into dist/
