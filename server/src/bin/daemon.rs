@@ -1215,8 +1215,56 @@ fn write_args(args: &Value) -> Result<(String, String, String)> {
     Ok((action.to_string(), channel.to_string(), text.to_string()))
 }
 
+/// Intercept the `db` subcommand before the server boots: drop the operator into an interactive
+/// `sqlite3` shell on the live DB. Read-only by default (the daemon is the sole writer; a stray
+/// manual write can break alert/safety invariants) — pass `--write` to open read-write.
+///
+/// Honors `SLACKER_DB` via `slacker::db_path()`. Returns the sqlite3 exit code, or an error if the
+/// `sqlite3` binary is missing. WAL lets this coexist with a running daemon.
+fn run_db_shell(extra: &[String]) -> Result<i32> {
+    let path = slacker::db_path();
+    if !path.exists() {
+        return Err(anyhow!(
+            "no database at {} (start the daemon once to create it, or set SLACKER_DB)",
+            path.display()
+        ));
+    }
+    let mut write = false;
+    let mut passthrough: Vec<String> = Vec::new();
+    for a in extra {
+        match a.as_str() {
+            "--write" | "-w" => write = true,
+            _ => passthrough.push(a.clone()),
+        }
+    }
+
+    let mut cmd = std::process::Command::new("sqlite3");
+    if !write {
+        cmd.arg("-readonly");
+    }
+    cmd.arg(&path);
+    cmd.args(&passthrough);
+
+    eprintln!(
+        "slacker db: {} ({})",
+        path.display(),
+        if write { "read-write" } else { "read-only" }
+    );
+    let status = cmd
+        .status()
+        .map_err(|e| anyhow!("failed to launch sqlite3 (is it installed and on PATH?): {e}"))?;
+    Ok(status.code().unwrap_or(1))
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
+    // Subcommands are handled before any async/server setup. `db` opens a sqlite3 shell and exits.
+    let argv: Vec<String> = std::env::args().collect();
+    if argv.get(1).map(String::as_str) == Some("db") {
+        let code = run_db_shell(&argv[2..])?;
+        std::process::exit(code);
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()

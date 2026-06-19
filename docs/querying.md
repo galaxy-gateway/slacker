@@ -7,6 +7,22 @@ it runs.
 ## Open it
 
 ```bash
+slacker-daemon db          # interactive sqlite3 shell, read-only (recommended)
+slacker-daemon db --write  # read-write (manual writes can break alert/safety state)
+```
+
+The `db` subcommand resolves the DB path the same way the daemon does (honors `SLACKER_DB`) and
+execs the `sqlite3` CLI on it. Read-only by default because the daemon is the **only** writer — a
+stray manual `UPDATE`/`DELETE` can corrupt alert or safety invariants. Any extra args after `db`
+pass straight through to `sqlite3`, so the one-liner form works too:
+
+```bash
+slacker-daemon db "select count(*) from messages;"
+```
+
+Or open the file directly without the subcommand:
+
+```bash
 sqlite3 ~/.local/share/slacker/slacker.db
 ```
 
