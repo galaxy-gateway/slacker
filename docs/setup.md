@@ -113,7 +113,9 @@ Scope mapping:
 | `user`    | `claude mcp add -s user` | `~/.config/opencode/opencode.json`       |
 | `project` | `claude mcp add -s project` (shared `.mcp.json`) | `./opencode.json`        |
 
-Re-running is idempotent (the prior entry is replaced). To register by hand instead:
+Re-running is idempotent (the prior entry is replaced). Remove the registration with
+`make mcp-unregister` (same `SCOPE`) — this is safe and reversible: it only edits the client's MCP
+config, leaving the DB, daemon, service, and binaries untouched. To register by hand instead:
 
 ```bash
 # Claude Code (stdio)

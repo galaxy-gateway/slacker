@@ -172,6 +172,10 @@ mcp-register: release ## Register MCP with Claude Code and/or opencode (SCOPE=us
 	@echo "tip: SLACKER_AGENT_NAME=<name> make mcp-register  # audit attribution (#88)"
 	@echo "tip: make mcp-register SCOPE=project  # register for this project only"
 
+.PHONY: mcp-unregister
+mcp-unregister: ## Remove the MCP registration from Claude Code and/or opencode (SCOPE=user|project)
+	@./scripts/mcp-unregister.sh $(SCOPE)
+
 # ==== Database ====
 .PHONY: db-path
 db-path: ## Print the SQLite database path
