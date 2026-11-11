@@ -112,3 +112,7 @@ extension popup. Ask your agent to call any of the read-only MCP tools: `list_ch
   `extension/src/content/selectors.js`. See troubleshooting.
 - Scrapes only what you actually view in the browser; it is not a backfill of full history.
 - Personal/local tool. Respect your workspace's policies on automated access.
+
+## License
+
+[MIT](LICENSE)
