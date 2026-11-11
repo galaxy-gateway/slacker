@@ -2,6 +2,7 @@
 name = "slacker"
 version = "0.67.0"
 edition = "2021"
+license = "MIT"
 description = "Local daemon + stdio MCP server for Slack data scraped by the Slacker Chrome extension."
 
 [lib]
