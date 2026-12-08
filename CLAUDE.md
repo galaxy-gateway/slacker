@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+Follow the issue coordination rules in [AGENTS.md](AGENTS.md).
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 ## Attribution
