@@ -1,5 +1,9 @@
 # Slacker
 
+<p align="center">
+  <img src="assets/logo.jpg" alt="slacker" width="280">
+</p>
+
 Chrome extension + local Rust server that turns the Slack **web** app into a queryable feed for
 AI agents. The extension scrapes channel history, threads, and reactions from the page DOM and
 streams them over a WebSocket to an always-on Rust daemon, which persists everything to SQLite and
